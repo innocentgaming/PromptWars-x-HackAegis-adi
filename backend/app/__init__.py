@@ -1,1 +1,0 @@
-"""AegisMed AI Backend Package."""

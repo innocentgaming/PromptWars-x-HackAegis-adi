@@ -1,4 +1,4 @@
-# Python
+# Python & Virtual Environments
 __pycache__/
 *.py[cod]
 *$py.class
@@ -11,13 +11,23 @@ venv/
 htmlcov/
 .coverage
 
-# Node / Frontend
+# Node / Frontend / Build Outputs
 node_modules/
-frontend/node_modules/
-frontend/dist/
 dist/
 build/
 *.tsbuildinfo
+
+# Databases, Datasets & Model Binaries
+*.db
+*.sqlite
+*.sqlite3
+*.csv
+*.parquet
+*.pkl
+*.joblib
+*.onnx
+*.pt
+*.h5
 
 # Environment & Secrets
 .env
