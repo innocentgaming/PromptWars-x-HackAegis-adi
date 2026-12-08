@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { StatusBadge } from "../../../packages/ui/src/StatusBadge";
 import { api, type AuthSession } from "./api/client";
+import { CommandCenterView } from "./views/CommandCenterView";
 import { DashboardView } from "./views/DashboardView";
 import { DigitalTwinView } from "./views/DigitalTwinView";
 import { EmergenciesView } from "./views/EmergenciesView";
@@ -25,10 +26,11 @@ import { InventoryView } from "./views/InventoryView";
 import { LoginView } from "./views/LoginView";
 import { PatientsView } from "./views/PatientsView";
 
-type PageId = "dashboard" | "hospitals" | "patients" | "emergencies" | "inventory" | "intelligence" | "twin";
+type PageId = "dashboard" | "command-center" | "hospitals" | "patients" | "emergencies" | "inventory" | "intelligence" | "twin";
 
 const NAV_ITEMS: { id: PageId; label: string; icon: typeof Activity }[] = [
   { id: "dashboard", label: "Dashboard", icon: Activity },
+  { id: "command-center", label: "Command Center", icon: Truck },
   { id: "hospitals", label: "Hospitals", icon: Building2 },
   { id: "patients", label: "Patients & Appointments", icon: Users },
   { id: "emergencies", label: "Emergencies & Blood", icon: Truck },
@@ -39,7 +41,11 @@ const NAV_ITEMS: { id: PageId; label: string; icon: typeof Activity }[] = [
 
 export function App() {
   const [session, setSession] = useState<AuthSession | null>(null);
-  const [page, setPage] = useState<PageId>("dashboard");
+  const [page, setPage] = useState<PageId>(
+    typeof window !== "undefined" && window.location.pathname === "/emergency/command-center"
+      ? "command-center"
+      : "dashboard"
+  );
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState("");
@@ -62,6 +68,7 @@ export function App() {
   const [forecasts, setForecasts] = useState<any[]>([]);
   const [optimizations, setOptimizations] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [commandCenter, setCommandCenter] = useState<any | null>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -73,7 +80,7 @@ export function App() {
       const canSeePatients = ["system_admin", "hospital_admin", "doctor", "emergency_coordinator"].includes(role);
       const canSeeAudit = ["system_admin", "hospital_admin", "analyst"].includes(role);
 
-      const [h, em, amb, bl, med, bat, trf, mov, fc, opt] = await Promise.all([
+      const [h, em, amb, bl, med, bat, trf, mov, fc, opt, cc] = await Promise.all([
         api.listHospitals(tok),
         api.listEmergencies(tok),
         api.listAmbulances(tok),
@@ -84,7 +91,9 @@ export function App() {
         api.listMovements(tok),
         api.listForecasts(tok),
         api.listOptimizations(tok),
+        api.getCommandCenter(tok).catch(() => null),
       ]);
+      setCommandCenter(cc);
       setHospitals(h);
       setEmergencies(em);
       setAmbulances(amb);
@@ -266,6 +275,29 @@ export function App() {
               ambulances={ambulances}
               batches={batches}
               forecasts={forecasts}
+            />
+          )}
+
+          {page === "command-center" && (
+            <CommandCenterView
+              snapshot={commandCenter}
+              canApprove={["system_admin", "hospital_admin", "doctor", "emergency_coordinator", "inventory_manager"].includes(role)}
+              onTransition={(id, target) =>
+                runAction(() => api.transitionEmergency(tok, id, target), `Emergency transitioned to ${target}.`)
+              }
+              onApprove={(targetType, targetId, decision, reason) =>
+                runAction(
+                  () =>
+                    api.submitApproval(tok, {
+                      target_type: targetType,
+                      target_id: targetId,
+                      decision,
+                      reason,
+                      idempotency_key: `${targetType}-${targetId}-${decision}`,
+                    }),
+                  `Approval recorded for ${targetId}.`
+                )
+              }
             />
           )}
 

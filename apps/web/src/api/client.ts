@@ -91,4 +91,10 @@ export const api = {
   runSimulation: (token: string, body: Record<string, unknown>) =>
     apiFetch<any>("/api/v1/ai/simulate", { method: "POST", body: JSON.stringify(body) }, token),
   listAuditLogs: (token: string) => apiFetch<any[]>("/api/v1/audit-logs", {}, token),
+
+  getCommandCenter: (token: string) => apiFetch<any>("/api/v1/emergency/command-center", {}, token),
+  transitionEmergency: (token: string, id: string, target_state: string, note = "") =>
+    apiFetch<any>(`/api/v1/emergencies/${id}/transition`, { method: "POST", body: JSON.stringify({ target_state, note }) }, token),
+  submitApproval: (token: string, body: Record<string, unknown>) =>
+    apiFetch<any>("/api/v1/approvals", { method: "POST", body: JSON.stringify(body) }, token),
 };

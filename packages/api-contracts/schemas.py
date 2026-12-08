@@ -232,3 +232,89 @@ class AuditEventSchema(BaseModel):
     request_id: str
     result: str
     approval_info: str = ""
+
+
+class EmergencyLifecycleStatus(StrEnum):
+    CREATED = "CREATED"
+    REVIEWED = "REVIEWED"
+    RESOURCE_CHECKED = "RESOURCE_CHECKED"
+    AWAITING_APPROVAL = "AWAITING_APPROVAL"
+    APPROVED = "APPROVED"
+    IN_PROGRESS = "IN_PROGRESS"
+    COMPLETED = "COMPLETED"
+    REJECTED = "REJECTED"
+    CANCELLED = "CANCELLED"
+    ESCALATED = "ESCALATED"
+
+
+class FreshnessStatus(StrEnum):
+    CONFIRMED = "CONFIRMED"
+    REPORTED = "REPORTED"
+    STALE = "STALE"
+    UNKNOWN = "UNKNOWN"
+
+
+class RequestedResourceSchema(BaseModel):
+    item_id: str
+    units: int = Field(..., ge=1, le=500)
+    cold_chain_required: bool = False
+
+
+class MedicineAvailabilitySchema(BaseModel):
+    facility_id: str
+    item_id: str
+    valid_stock: int
+    reserved_units: int
+    usable_stock: int
+    shortage_status: Literal["current_shortage", "predicted_shortage", "adequate", "unknown"]
+    freshness: FreshnessStatus
+
+
+class HospitalReadinessSchema(BaseModel):
+    hospital_id: str
+    hospital_name: str
+    city_zone: str
+    icu_beds_available: int
+    icu_beds_total: int
+    er_beds_available: int
+    er_beds_total: int
+    usable_stock_for_request: int
+    freshness: FreshnessStatus
+    data_source: str
+    last_updated_at: str
+
+
+class ForecastSummarySchema(BaseModel):
+    facility_id: str
+    item_id: str
+    horizon_days: int
+    predicted_daily_burn: float
+    days_remaining: float
+    risk_level: RiskLevel
+    model_version: str
+    shortage_type: Literal["current_shortage", "predicted_shortage", "unknown", "none"]
+    generated_at: str
+
+
+class ResourceRecommendationSchema(BaseModel):
+    id: str
+    from_facility_id: str
+    to_facility_id: str
+    item_id: str
+    batch_id: str
+    quantity: int
+    constraints_respected: list[str]
+    requires_human_approval: bool = True
+
+
+class ApprovalRecordSchema(BaseModel):
+    id: str
+    target_type: Literal["emergency", "ambulance", "medicine_transfer", "blood_transfer"]
+    target_id: str
+    decision: Literal["approve", "reject"]
+    reason: str
+    idempotency_key: str
+    actor_id: str
+    actor_role: UserRole
+    actor_name: str
+    created_at: str

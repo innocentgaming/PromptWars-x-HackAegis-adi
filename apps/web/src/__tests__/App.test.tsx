@@ -34,6 +34,9 @@ vi.mock("../api/client", () => ({
     listOptimizations: vi.fn(),
     runSimulation: vi.fn(),
     listAuditLogs: vi.fn(),
+    getCommandCenter: vi.fn(),
+    transitionEmergency: vi.fn(),
+    submitApproval: vi.fn(),
   },
 }));
 
@@ -118,6 +121,25 @@ describe("MediGrid AI Phase 3 Unified Frontend", () => {
       simulated_critical_count: 1,
       simulated_optimizations_needed: 1,
     });
+    vi.mocked(api.getCommandCenter).mockResolvedValue({
+      ai_status: "available",
+      emergencies: [],
+      hospital_readiness: [
+        {
+          hospital_id: "FAC-CENTRAL",
+          hospital_name: "Metro Central Trauma",
+          icu_beds_available: 5,
+          icu_beds_total: 24,
+          er_beds_available: 11,
+          er_beds_total: 32,
+          usable_insulin_stock: 18,
+          reserved_insulin_units: 0,
+          freshness: "CONFIRMED",
+        },
+      ],
+      pending_transfers: [],
+      audit_timeline: [],
+    });
   });
 
   it("validates login form and transitions to backend-connected dashboard", async () => {
@@ -137,6 +159,10 @@ describe("MediGrid AI Phase 3 Unified Frontend", () => {
     await waitFor(() => {
       expect(screen.getByText("Registered Hospitals")).toBeInTheDocument();
     });
+
+    fireEvent.click(screen.getByRole("button", { name: /Command Center/i }));
+    expect(screen.getByText(/Hospital Readiness & Usable Stock/i)).toBeInTheDocument();
+    expect(screen.getByText("CONFIRMED")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Hospitals/i }));
     expect(screen.getByText("Metro Central Trauma")).toBeInTheDocument();

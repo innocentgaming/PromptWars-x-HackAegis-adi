@@ -135,3 +135,43 @@ export interface AuditEvent {
   action: string;
   detail: string;
 }
+
+export type EmergencyLifecycleStatus =
+  | "CREATED"
+  | "REVIEWED"
+  | "RESOURCE_CHECKED"
+  | "AWAITING_APPROVAL"
+  | "APPROVED"
+  | "IN_PROGRESS"
+  | "COMPLETED"
+  | "REJECTED"
+  | "CANCELLED"
+  | "ESCALATED";
+
+export type FreshnessStatus = "CONFIRMED" | "REPORTED" | "STALE" | "UNKNOWN";
+
+export interface HospitalReadiness {
+  hospital_id: string;
+  hospital_name: string;
+  city_zone: string;
+  icu_beds_available: number;
+  icu_beds_total: number;
+  er_beds_available: number;
+  er_beds_total: number;
+  usable_stock_for_request: number;
+  freshness: FreshnessStatus;
+  data_source: string;
+  last_updated_at: string;
+}
+
+export interface ApprovalRecord {
+  id: string;
+  target_type: "emergency" | "ambulance" | "medicine_transfer" | "blood_transfer";
+  target_id: string;
+  decision: "approve" | "reject";
+  reason: string;
+  idempotency_key: string;
+  actor_role: UserRole;
+  actor_name: string;
+  created_at: string;
+}

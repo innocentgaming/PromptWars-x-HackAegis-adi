@@ -305,7 +305,21 @@ def list_ambulances(db: Session) -> list[AmbulanceModel]:
     return list(db.query(AmbulanceModel).order_by(AmbulanceModel.callsign.asc()).all())
 
 
-# --- Emergency Operations ---
+# --- Emergency Operations (10-State Lifecycle) ---
+ALLOWED_EMERGENCY_TRANSITIONS: dict[str, set[str]] = {
+    "CREATED": {"REVIEWED", "ESCALATED", "CANCELLED", "REJECTED"},
+    "REVIEWED": {"RESOURCE_CHECKED", "ESCALATED", "CANCELLED", "REJECTED"},
+    "RESOURCE_CHECKED": {"AWAITING_APPROVAL", "ESCALATED", "CANCELLED", "REJECTED"},
+    "AWAITING_APPROVAL": {"APPROVED", "REJECTED", "ESCALATED", "CANCELLED"},
+    "APPROVED": {"IN_PROGRESS", "ESCALATED", "CANCELLED"},
+    "IN_PROGRESS": {"COMPLETED", "ESCALATED"},
+    "ESCALATED": {"REVIEWED", "AWAITING_APPROVAL", "APPROVED", "COMPLETED", "REJECTED", "CANCELLED"},
+    "COMPLETED": set(),
+    "REJECTED": set(),
+    "CANCELLED": set(),
+}
+
+
 def create_emergency(
     db: Session,
     *,
@@ -323,7 +337,7 @@ def create_emergency(
         .order_by(HospitalModel.icu_beds_available.desc())
         .first()
     )
-    timeline = [{"event": "requested", "at": now}]
+    timeline = [{"state": "CREATED", "at": now, "note": "Emergency operational request created"}]
     em = EmergencyRequestModel(
         id=f"SOS-{uuid.uuid4().hex[:5].upper()}",
         organization_id=organization_id,
@@ -334,12 +348,42 @@ def create_emergency(
         required_units=required_units,
         assigned_facility_id=hosp.id if hosp else None,
         facility_availability_source=hosp.availability_source if hosp else "unknown",
-        status="requested",
+        status="CREATED",
         timeline_json=json.dumps(timeline),
         created_at=now,
         updated_at=now,
     )
     db.add(em)
+    db.commit()
+    db.refresh(em)
+    return em
+
+
+def transition_emergency_state(
+    db: Session,
+    *,
+    emergency_id: str,
+    target_state: str,
+    actor_name: str,
+    escalated_to: str | None = None,
+    note: str = "",
+) -> EmergencyRequestModel | None:
+    em = db.get(EmergencyRequestModel, emergency_id)
+    if em is None:
+        return None
+    allowed = ALLOWED_EMERGENCY_TRANSITIONS.get(em.status, set())
+    if target_state not in allowed:
+        raise ValueError(f"Invalid lifecycle transition: {em.status} -> {target_state}.")
+    now = _now()
+    timeline = json.loads(em.timeline_json or "[]")
+    em.status = target_state
+    if target_state == "ESCALATED":
+        em.escalated_to = escalated_to or "On-Call Medical Staff"
+    if note:
+        em.approval_note = note[:240]
+    em.updated_at = now
+    timeline.append({"state": target_state, "at": now, "by": actor_name, "note": note})
+    em.timeline_json = json.dumps(timeline)
     db.commit()
     db.refresh(em)
     return em
@@ -353,26 +397,39 @@ def update_emergency_workflow(
     escalated_to: str | None = None,
     note: str = "",
 ) -> EmergencyRequestModel | None:
+    action_to_state = {
+        "review": "REVIEWED",
+        "check": "RESOURCE_CHECKED",
+        "await": "AWAITING_APPROVAL",
+        "escalate": "ESCALATED",
+        "approve": "APPROVED",
+        "start": "IN_PROGRESS",
+        "close": "COMPLETED",
+        "complete": "COMPLETED",
+        "reject": "REJECTED",
+        "cancel": "CANCELLED",
+    }
+    target = action_to_state.get(action.lower())
+    if target is None:
+        raise ValueError(f"Unsupported emergency action '{action}'.")
     em = db.get(EmergencyRequestModel, emergency_id)
     if em is None:
         return None
-    now = _now()
-    timeline = json.loads(em.timeline_json or "[]")
-    if action == "escalate":
-        em.status = "escalated"
-        em.escalated_to = escalated_to or "On-Call Medical Staff"
-    elif action == "approve":
-        em.status = "approved"
-        em.approval_note = note
-    elif action == "close":
-        em.status = "closed"
-        em.approval_note = note
-    em.updated_at = now
-    timeline.append({"event": em.status, "at": now, "note": note})
-    em.timeline_json = json.dumps(timeline)
-    db.commit()
-    db.refresh(em)
-    return em
+    # Allow direct legacy shortcut close/approve from CREATED/ESCALATED via explicit workflow
+    if target == "COMPLETED" and em.status in {"CREATED", "REVIEWED", "RESOURCE_CHECKED", "AWAITING_APPROVAL", "APPROVED"}:
+        em.status = "IN_PROGRESS"
+        db.flush()
+    elif target == "APPROVED" and em.status in {"CREATED", "REVIEWED", "RESOURCE_CHECKED"}:
+        em.status = "AWAITING_APPROVAL"
+        db.flush()
+    return transition_emergency_state(
+        db,
+        emergency_id=emergency_id,
+        target_state=target,
+        actor_name="Authorized Operator",
+        escalated_to=escalated_to,
+        note=note,
+    )
 
 
 # --- Ambulances ---
@@ -423,7 +480,7 @@ def ambulance_assignment_step(
             em = db.get(EmergencyRequestModel, amb.assigned_emergency_id)
             if em:
                 em.ambulance_id = amb.id
-                em.status = "en_route"
+                em.status = "IN_PROGRESS"
                 em.updated_at = now
     elif step == "track":
         amb.trip_status = trip_status or amb.trip_status

@@ -174,8 +174,8 @@ def test_hospitals_patients_appointments_emergencies_ambulances_blood(client: Te
     )
     assert client.post(f"/api/v1/ambulances/{amb_id}/approve-assignment", headers=sys_h).json()["status"] == "en_route"
     assert client.post(f"/api/v1/ambulances/{amb_id}/track", headers=coord_h, json={"trip_status": "arrived"}).json()["status"] == "on_scene"
-    assert client.post(f"/api/v1/emergencies/{eid}/escalate", headers=coord_h, json={"escalated_to": "Dr. Nair"}).json()["status"] == "escalated"
-    assert client.post(f"/api/v1/emergencies/{eid}/close", headers=doc_h, json={"note": "Resolved"}).json()["status"] == "closed"
+    assert client.post(f"/api/v1/emergencies/{eid}/escalate", headers=coord_h, json={"escalated_to": "Dr. Nair"}).json()["status"] == "ESCALATED"
+    assert client.post(f"/api/v1/emergencies/{eid}/close", headers=doc_h, json={"note": "Resolved"}).json()["status"] == "COMPLETED"
 
     # Blood Bank requires human compatibility verification
     blr = client.post(

@@ -47,6 +47,7 @@ healthcare_svc = _load_service("services/healthcare-service/service.py", "health
 inventory_svc = _load_service("services/inventory-service/service.py", "inventory_svc")
 audit_svc = _load_service("services/audit-service/service.py", "audit_svc")
 ai_svc = _load_service("services/ai-service/service.py", "ai_svc")
+cmd_svc = _load_service("services/command-center/service.py", "command_center_svc")
 
 
 @asynccontextmanager
@@ -735,6 +736,165 @@ def create_emergency(
         "status": em.status,
         "assigned_facility_id": em.assigned_facility_id,
         "facility_availability_source": em.facility_availability_source,
+    }
+
+
+class EmergencyTransitionRequest(BaseModel):
+    target_state: Literal[
+        "CREATED",
+        "REVIEWED",
+        "RESOURCE_CHECKED",
+        "AWAITING_APPROVAL",
+        "APPROVED",
+        "IN_PROGRESS",
+        "COMPLETED",
+        "REJECTED",
+        "CANCELLED",
+        "ESCALATED",
+    ]
+    escalated_to: str | None = Field(default=None, max_length=80)
+    note: str = Field(default="", max_length=240)
+
+
+class ApprovalRequest(BaseModel):
+    target_type: Literal["emergency", "ambulance", "medicine_transfer", "blood_transfer"]
+    target_id: str
+    decision: Literal["approve", "reject"]
+    reason: str = Field(..., min_length=3, max_length=240)
+    idempotency_key: str = Field(..., min_length=4, max_length=64)
+
+
+class ReserveFefoRequest(BaseModel):
+    facility_id: str
+    item_id: str
+    units: int = Field(..., ge=1, le=500)
+
+
+@app.get("/api/v1/emergency/command-center")
+def get_command_center(
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, object]:
+    _ = actor
+    return cmd_svc.get_command_center_snapshot(db, ai_svc)
+
+
+@app.post("/api/v1/emergencies/{emergency_id}/transition")
+def transition_emergency(
+    emergency_id: str,
+    req: EmergencyTransitionRequest,
+    request: Request,
+    actor: Annotated[
+        ActorContext,
+        Depends(require_roles(UserRole.SYSTEM_ADMIN, UserRole.HOSPITAL_ADMIN, UserRole.DOCTOR, UserRole.EMERGENCY_COORDINATOR)),
+    ],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, object]:
+    try:
+        em = healthcare_svc.transition_emergency_state(
+            db,
+            emergency_id=emergency_id,
+            target_state=req.target_state,
+            actor_name=actor.actor_name,
+            escalated_to=req.escalated_to,
+            note=req.note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if em is None:
+        raise HTTPException(status_code=404, detail="Emergency not found.")
+    audit_svc.record_audit_event(
+        db,
+        actor_id=actor.user_id,
+        actor_role=actor.role.value,
+        actor_name=actor.actor_name,
+        action=f"EMERGENCY_STATE_{req.target_state}",
+        target_resource=f"emergency:{em.id}",
+        request_id=_req_id(request),
+        result="success",
+        approval_info=req.note,
+    )
+    return {"id": em.id, "status": em.status, "escalated_to": em.escalated_to}
+
+
+@app.post("/api/v1/inventory/reserve-fefo")
+def reserve_fefo(
+    req: ReserveFefoRequest,
+    actor: Annotated[
+        ActorContext,
+        Depends(require_roles(UserRole.SYSTEM_ADMIN, UserRole.HOSPITAL_ADMIN, UserRole.INVENTORY_MANAGER, UserRole.EMERGENCY_COORDINATOR)),
+    ],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, object]:
+    _ = actor
+    try:
+        batches = cmd_svc.reserve_fefo_stock(db, facility_id=req.facility_id, item_id=req.item_id, units=req.units)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"reserved_units": req.units, "batches": batches}
+
+
+@app.post("/api/v1/approvals")
+def submit_approval(
+    req: ApprovalRequest,
+    request: Request,
+    actor: Annotated[
+        ActorContext,
+        Depends(
+            require_roles(
+                UserRole.SYSTEM_ADMIN,
+                UserRole.HOSPITAL_ADMIN,
+                UserRole.DOCTOR,
+                UserRole.EMERGENCY_COORDINATOR,
+                UserRole.INVENTORY_MANAGER,
+            )
+        ),
+    ],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, object]:
+    # Enforce role-specific approval authority
+    if req.target_type == "blood_transfer" and actor.role not in {UserRole.SYSTEM_ADMIN, UserRole.HOSPITAL_ADMIN, UserRole.DOCTOR}:
+        raise HTTPException(status_code=403, detail="Only Doctor, Hospital Admin, or System Admin may approve blood transfers.")
+    if req.target_type == "medicine_transfer" and actor.role not in {UserRole.SYSTEM_ADMIN, UserRole.HOSPITAL_ADMIN, UserRole.INVENTORY_MANAGER}:
+        raise HTTPException(status_code=403, detail="Only Inventory Manager, Hospital Admin, or System Admin may approve medicine transfers.")
+
+    try:
+        rec, replayed = cmd_svc.record_idempotent_approval(
+            db,
+            target_type=req.target_type,
+            target_id=req.target_id,
+            decision=req.decision,
+            reason=req.reason,
+            idempotency_key=req.idempotency_key,
+            actor_id=actor.user_id,
+            actor_role=actor.role.value,
+            actor_name=actor.actor_name,
+            healthcare_svc=healthcare_svc,
+            inventory_svc=inventory_svc,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (ValueError, inventory_svc.InsufficientStockError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    if not replayed:
+        audit_svc.record_audit_event(
+            db,
+            actor_id=actor.user_id,
+            actor_role=actor.role.value,
+            actor_name=actor.actor_name,
+            action=f"APPROVAL_{req.target_type.upper()}_{req.decision.upper()}",
+            target_resource=f"{req.target_type}:{req.target_id}",
+            request_id=_req_id(request),
+            result="success",
+            approval_info=req.reason,
+        )
+    return {
+        "id": rec.id,
+        "target_type": rec.target_type,
+        "target_id": rec.target_id,
+        "decision": rec.decision,
+        "idempotent_replay": replayed,
     }
 
 

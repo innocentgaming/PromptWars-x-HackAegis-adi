@@ -121,7 +121,7 @@ class EmergencyRequestModel(Base):
     assigned_facility_id: Mapped[str | None] = mapped_column(ForeignKey("hospitals.id"), nullable=True)
     facility_availability_source: Mapped[str] = mapped_column(String(24), default="unknown")
     ambulance_id: Mapped[str | None] = mapped_column(ForeignKey("ambulances.id"), nullable=True)
-    status: Mapped[str] = mapped_column(String(24), default="requested", index=True)
+    status: Mapped[str] = mapped_column(String(24), default="CREATED", index=True)
     escalated_to: Mapped[str | None] = mapped_column(String(80), nullable=True)
     approval_note: Mapped[str] = mapped_column(String(240), default="")
     timeline_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
@@ -178,6 +178,7 @@ class InventoryBatchModel(Base):
     __tablename__ = "inventory_batches"
     __table_args__ = (
         CheckConstraint("quantity >= 0", name="ck_batch_qty_nonneg"),
+        CheckConstraint("reserved_quantity >= 0", name="ck_batch_res_nonneg"),
         CheckConstraint("safety_stock >= 0", name="ck_batch_safety_nonneg"),
         Index("ix_batch_fefo", "facility_id", "item_id", "expiry_date"),
     )
@@ -186,6 +187,7 @@ class InventoryBatchModel(Base):
     facility_id: Mapped[str] = mapped_column(ForeignKey("hospitals.id"), nullable=False, index=True)
     item_id: Mapped[str] = mapped_column(ForeignKey("medicines.item_id"), nullable=False, index=True)
     quantity: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    reserved_quantity: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     safety_stock: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
     expiry_date: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
     supplier: Mapped[str] = mapped_column(String(80), default="Verified Supplier")
@@ -280,4 +282,19 @@ class OptimizationRecordModel(Base):
     objective_value: Mapped[float] = mapped_column(Float, nullable=False)
     solver_status: Mapped[str] = mapped_column(String(32), nullable=False)
     explanation_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+
+
+class ApprovalRecordModel(Base):
+    __tablename__ = "approval_records"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    target_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    target_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    reason: Mapped[str] = mapped_column(String(240), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    actor_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    actor_role: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor_name: Mapped[str] = mapped_column(String(80), nullable=False)
     created_at: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
