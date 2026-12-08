@@ -1,4 +1,4 @@
-"""Gateway security: password hashing, 6-role RBAC, safety guard, headers, and rate limit."""
+"""Gateway security: password hashing, token revocation, 6-role RBAC, safety guard, headers, rate limit."""
 
 from __future__ import annotations
 
@@ -11,12 +11,17 @@ import time
 import uuid
 from collections import defaultdict, deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from schemas import UserRole
+from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware
+
+from database.connection import get_db
+from database.models import RevokedTokenModel
 
 from .config import get_settings
 from .errors import build_error_payload
@@ -31,6 +36,15 @@ PROHIBITED_CLINICAL_TERMS = (
     "prognosis",
     "dosage recommendation",
 )
+
+
+@dataclass(frozen=True)
+class ActorContext:
+    user_id: str
+    role: UserRole
+    actor_name: str
+    organization_id: str
+    jti: str
 
 
 def hash_password(password: str, salt: bytes | None = None) -> str:
@@ -60,9 +74,23 @@ def _b64decode(data: str) -> bytes:
     return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
 
 
-def create_token(role: UserRole, actor_name: str, ttl_seconds: int = 3600) -> str:
+def create_token(
+    *,
+    user_id: str,
+    role: UserRole,
+    actor_name: str,
+    organization_id: str = "ORG-ALL",
+    ttl_seconds: int = 3600,
+) -> str:
     settings = get_settings()
-    payload = {"role": role.value, "actor": actor_name, "exp": int(time.time()) + ttl_seconds}
+    payload = {
+        "jti": uuid.uuid4().hex,
+        "uid": user_id,
+        "role": role.value,
+        "actor": actor_name,
+        "org": organization_id,
+        "exp": int(time.time()) + ttl_seconds,
+    }
     encoded = _b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     sig = hmac.new(
         settings.effective_auth_secret.encode("utf-8"),
@@ -100,19 +128,29 @@ def verify_token(token: str) -> dict[str, object]:
 
 def get_current_actor(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)] = None,
-) -> tuple[UserRole, str]:
+    db: Annotated[Session, Depends(get_db)] = None,  # type: ignore[assignment]
+) -> ActorContext:
     if credentials is None or not credentials.credentials:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
     payload = verify_token(credentials.credentials)
-    return UserRole(str(payload["role"])), str(payload.get("actor", "Operator"))
+    jti = str(payload.get("jti", ""))
+    if db is not None and jti and db.get(RevokedTokenModel, jti) is not None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has been logged out.")
+    return ActorContext(
+        user_id=str(payload.get("uid", "USR-DEMO")),
+        role=UserRole(str(payload["role"])),
+        actor_name=str(payload.get("actor", "Operator")),
+        organization_id=str(payload.get("org", "ORG-ALL")),
+        jti=jti,
+    )
 
 
-def require_roles(*allowed_roles: UserRole) -> Callable[..., tuple[UserRole, str]]:
-    def _checker(actor: Annotated[tuple[UserRole, str], Depends(get_current_actor)]) -> tuple[UserRole, str]:
-        if actor[0] not in allowed_roles:
+def require_roles(*allowed_roles: UserRole) -> Callable[..., ActorContext]:
+    def _checker(actor: Annotated[ActorContext, Depends(get_current_actor)]) -> ActorContext:
+        if actor.role not in allowed_roles:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Role '{actor[0].value}' is not authorized.",
+                detail=f"Role '{actor.role.value}' is not authorized.",
             )
         return actor
 

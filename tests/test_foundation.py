@@ -93,21 +93,29 @@ def test_safety_scope_guard_and_contracts() -> None:
     # Validate shared Pydantic contracts
     h = HospitalSchema(
         id="FAC-1",
+        organization_id="ORG-METRO",
         name="Test Hospital",
         city_zone="Central",
+        contact_phone="+91-11-4000-0100",
         x=50,
         y=50,
         icu_beds_total=10,
         icu_beds_available=4,
         er_beds_total=15,
         er_beds_available=8,
+        cold_chain_capable=True,
+        availability_source="verified",
         last_updated_at="2026-12-08T00:00:00Z",
     )
     p = PatientSchema(
         id="PAT-1",
+        organization_id="ORG-METRO",
         alias="Synthetic-1",
         age_group="Adult",
         blood_group="O-",
         assigned_facility_id=h.id,
+        status="active",
+        created_at="2026-12-08T00:00:00Z",
+        updated_at="2026-12-08T00:00:00Z",
     )
     assert p.assigned_facility_id == h.id
