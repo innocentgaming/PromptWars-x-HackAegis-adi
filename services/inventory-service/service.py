@@ -365,6 +365,10 @@ def decide_transfer_request(
         return trf
 
 
+def list_transfers(db: Session) -> list[TransferRequestModel]:
+    return list(db.query(TransferRequestModel).order_by(TransferRequestModel.created_at.desc()).all())
+
+
 def list_movements(db: Session, facility_id: str = "", limit: int = 50) -> list[StockMovementModel]:
     q = db.query(StockMovementModel)
     if facility_id:

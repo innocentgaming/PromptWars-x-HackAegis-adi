@@ -246,6 +246,13 @@ class TransferDecideRequest(BaseModel):
     note: str = Field(default="", max_length=240)
 
 
+class SimulateRequest(BaseModel):
+    target_facility_id: str
+    demand_surge_multiplier: float = Field(default=2.0, ge=1.0, le=5.0)
+    supply_delay_days: int = Field(default=2, ge=0, le=14)
+    bed_reduction_pct: int = Field(default=25, ge=0, le=80)
+
+
 # --- Health ---
 @app.get("/health")
 def health() -> dict[str, str]:
@@ -1113,7 +1120,130 @@ def get_audit_logs(
     ]
 
 
+@app.get("/api/v1/appointments")
+def get_appointments(
+    actor: Annotated[
+        ActorContext,
+        Depends(require_roles(UserRole.SYSTEM_ADMIN, UserRole.HOSPITAL_ADMIN, UserRole.DOCTOR, UserRole.EMERGENCY_COORDINATOR)),
+    ],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[dict[str, object]]:
+    return [
+        {
+            "id": a.id,
+            "patient_id": a.patient_id,
+            "facility_id": a.facility_id,
+            "department": a.department,
+            "scheduled_for": a.scheduled_for,
+            "status": a.status,
+        }
+        for a in healthcare_svc.list_appointments(db, actor.organization_id, actor.role.value)
+    ]
+
+
+@app.get("/api/v1/emergencies")
+def get_emergencies(
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[dict[str, object]]:
+    _ = actor
+    return [
+        {
+            "id": e.id,
+            "patient_alias": e.patient_alias,
+            "condition": e.condition,
+            "severity": e.severity,
+            "required_item_id": e.required_item_id,
+            "required_units": e.required_units,
+            "assigned_facility_id": e.assigned_facility_id,
+            "facility_availability_source": e.facility_availability_source,
+            "ambulance_id": e.ambulance_id,
+            "status": e.status,
+            "escalated_to": e.escalated_to,
+            "created_at": e.created_at,
+        }
+        for e in healthcare_svc.list_emergencies(db)
+    ]
+
+
+@app.get("/api/v1/ambulances")
+def get_ambulances(
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[dict[str, object]]:
+    _ = actor
+    return [
+        {
+            "id": a.id,
+            "callsign": a.callsign,
+            "status": a.status,
+            "assigned_emergency_id": a.assigned_emergency_id,
+            "target_facility_id": a.target_facility_id,
+            "trip_status": a.trip_status,
+        }
+        for a in healthcare_svc.list_ambulances(db)
+    ]
+
+
+@app.get("/api/v1/inventory/transfers")
+def get_transfers(
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[dict[str, object]]:
+    _ = actor
+    return [
+        {
+            "id": t.id,
+            "from_facility_id": t.from_facility_id,
+            "to_facility_id": t.to_facility_id,
+            "item_id": t.item_id,
+            "batch_id": t.batch_id,
+            "quantity": t.quantity,
+            "status": t.status,
+            "created_at": t.created_at,
+        }
+        for t in inventory_svc.list_transfers(db)
+    ]
+
+
 @app.get("/api/v1/ai/status")
 def get_ai_status(actor: Annotated[ActorContext, Depends(get_current_actor)]) -> dict[str, str]:
     _ = actor
     return ai_svc.get_ai_readiness()
+
+
+@app.get("/api/v1/ai/forecasts")
+def get_ai_forecasts(
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[dict[str, object]]:
+    _ = actor
+    return ai_svc.run_forecasts(db)
+
+
+@app.get("/api/v1/ai/optimizations")
+def get_ai_optimizations(
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[dict[str, object]]:
+    _ = actor
+    return ai_svc.run_optimizations(db)
+
+
+@app.post("/api/v1/ai/simulate")
+def run_ai_simulation(
+    req: SimulateRequest,
+    actor: Annotated[ActorContext, Depends(require_roles(UserRole.SYSTEM_ADMIN, UserRole.HOSPITAL_ADMIN, UserRole.ANALYST))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, object]:
+    _ = actor
+    try:
+        return ai_svc.run_simulation(
+            db,
+            target_facility_id=req.target_facility_id,
+            demand_surge_multiplier=req.demand_surge_multiplier,
+            supply_delay_days=req.supply_delay_days,
+            bed_reduction_pct=req.bed_reduction_pct,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc

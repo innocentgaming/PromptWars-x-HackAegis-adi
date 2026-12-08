@@ -290,6 +290,21 @@ def transition_appointment(
     return apt
 
 
+def list_appointments(db: Session, actor_org: str, actor_role: str) -> list[AppointmentModel]:
+    q = db.query(AppointmentModel)
+    if actor_role != "system_admin" and actor_org != "ORG-ALL":
+        q = q.filter(AppointmentModel.organization_id == actor_org)
+    return list(q.order_by(AppointmentModel.created_at.desc()).all())
+
+
+def list_emergencies(db: Session) -> list[EmergencyRequestModel]:
+    return list(db.query(EmergencyRequestModel).order_by(EmergencyRequestModel.created_at.desc()).all())
+
+
+def list_ambulances(db: Session) -> list[AmbulanceModel]:
+    return list(db.query(AmbulanceModel).order_by(AmbulanceModel.callsign.asc()).all())
+
+
 # --- Emergency Operations ---
 def create_emergency(
     db: Session,
