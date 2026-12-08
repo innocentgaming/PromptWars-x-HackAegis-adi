@@ -248,7 +248,9 @@ async def run_multi_agent_orchestrator(
     query: str,
     selected_agents: list[str] | None = None,
     requested_tool: str | None = None,
-    timeout_seconds: float = 2.0,
+    timeout_seconds: float = 6.0,
+    gemini_api_key: str = "",
+    gemini_model: str = "gemini-flash-latest",
 ) -> dict[str, object]:
     orch = _load_ai_module("ai.agents.orchestrator")
     hospitals = [
@@ -296,6 +298,8 @@ async def run_multi_agent_orchestrator(
         requested_tool=requested_tool,
         snapshot=snap,
         timeout_seconds=timeout_seconds,
+        gemini_api_key=gemini_api_key,
+        gemini_model=gemini_model,
     )
     db.add(
         AgentExecutionLogModel(

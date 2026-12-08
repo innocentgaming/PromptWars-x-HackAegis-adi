@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     AUTH_SECRET: str = ""
     RATE_LIMIT_PER_MINUTE: int = 120
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-flash-latest"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

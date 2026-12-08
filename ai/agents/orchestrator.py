@@ -196,7 +196,9 @@ async def orchestrate_agents(
     selected_agents: list[str] | None,
     requested_tool: str | None,
     snapshot: dict[str, object],
-    timeout_seconds: float = 2.0,
+    timeout_seconds: float = 5.0,
+    gemini_api_key: str = "",
+    gemini_model: str = "gemini-flash-latest",
     llm_call: Callable[[str], str] | None = None,
 ) -> dict[str, object]:
     """Execute authorized agents with prompt-injection defense, tool restrictions, and timeouts."""
@@ -256,18 +258,18 @@ async def orchestrate_agents(
     executive_summary = deterministic_summary
 
     # Optional controlled LLM synthesis (strictly PHI-free, advisory-only)
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    api_key = (gemini_api_key or os.getenv("GEMINI_API_KEY", "")).strip()
     if llm_call is not None or api_key:
         try:
             if llm_call is not None:
                 raw_llm = llm_call(deterministic_summary)
             else:
-                model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+                model = (gemini_model or os.getenv("GEMINI_MODEL", "gemini-flash-latest")).strip()
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
                 async with httpx.AsyncClient(timeout=timeout_seconds) as client:
                     resp = await client.post(
                         url,
-                        headers={"x-goog-api-key": api_key},
+                        headers={"Content-Type": "application/json", "X-goog-api-key": api_key},
                         json={
                             "contents": [
                                 {

@@ -1526,6 +1526,8 @@ async def run_agents_endpoint(
             query=req.query,
             selected_agents=req.selected_agents,
             requested_tool=req.requested_tool,
+            gemini_api_key=settings.GEMINI_API_KEY,
+            gemini_model=settings.GEMINI_MODEL,
         )
     except orch_mod.PromptInjectionError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
