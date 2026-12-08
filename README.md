@@ -1,24 +1,22 @@
-# AegisMed AI
+# MediGrid AI
 
-> **Unified Healthcare Emergency Coordination & Predictive Supply-Chain Shield**  
-> Built for **PromptWars x HackAegis** by combining the real-time emergency & hospital coordination of **MediLink CARE** with the ML stockout intelligence, SciPy HiGHS MILP redistribution, and 5-agent orchestrator of **MediStock AI**.
+> **Intelligent Healthcare Operations. Connected Emergency Response.**  
+> Built for **PromptWars x HackAegis** by combining the real-time healthcare coordination of **MediLink CARE** with the AI supply-chain intelligence of **MediStock AI**.
 
-*Synthetic Data Notice: All facility, inventory, batch, ambulance, and patient records in this repository are 100% synthetic for demonstration purposes.*
+*Core Principle: AI recommends. Authorized humans decide. All facility, patient, inventory, and ambulance records in this repository are 100% synthetic for demonstration purposes.*
 
 ---
 
-## Key Capabilities
+## Implemented Modules (PRD v1.0)
 
-1. **Surge-Aware Ambulance & Hospital Routing (`MediLink` + `MediStock` Bridge)**
-   - Routes emergency SOS dispatches only to hospitals with **both** available ICU/ER beds **and** verified stock of the required medicine or blood group.
-2. **ML Stockout Forecasting & Anomaly Detection (`scikit-learn`)**
-   - Combines `Ridge`, `GradientBoostingRegressor`, and `EWMA` with live emergency surge uplift and pooled `IsolationForest` anomaly detection, reporting 90% confidence intervals and holdout `MAE` / `WAPE`.
-3. **Constraint-Based Redistribution (`SciPy HiGHS MILP`)**
-   - Computes optimal inter-facility transfers enforcing donor safety stock, **FEFO** batch expiry (`>7` days), and **cold-chain (`2–8°C`)** compatibility.
-4. **5-Agent Central Orchestrator + Clinical RAG (+ Optional Gemini Flash)**
-   - Runs 5 failure-isolated agents (*Triage, Forecaster, MILP Logistics, Cold-Chain Safety, Command Escalation*) with deterministic clinical protocols and optional Gemini Flash synthesis.
-5. **Interactive Regional Digital Twin & 9-Step Live Crisis Simulation**
-   - Visualizes hospitals, bed occupancy, ambulance vectors, and MILP corridors with 1-click 9-step crisis simulation and human-in-the-loop transfer approvals.
+1. **Authentication & 6-Role RBAC:** PBKDF2-HMAC-SHA256 password hashing, HMAC-SHA256 signed tokens, and backend-enforced permissions for `system_admin`, `hospital_admin`, `doctor`, `emergency_coordinator`, `inventory_manager`, and `analyst`.
+2. **Unified Dashboard & Regional Digital Twin:** Live KPIs computed from application data, interactive SVG hospital/ambulance/MILP map, and tamper-evident audit trail.
+3. **Hospital Network & Freshness:** Hospital registration, bed capacity updates, and explicit `verified` / `reported` / `unknown` availability freshness indicators.
+4. **Synthetic Patient & Appointment Management:** Patient registration, search/filter, appointment scheduling, and cancellation.
+5. **Emergency, Ambulance & Blood Bank Coordination:** Surge-aware hospital matching (open beds + verified critical stock) and blood requests requiring explicit human cross-match verification.
+6. **Medicine Inventory, ML Forecasting & Anomaly Detection:** FEFO batch tracking, `Ridge + RandomForest + GradientBoosting + EWMA` forecasting with naive baseline `MAE` comparison, and `IsolationForest` investigation signals.
+7. **SciPy HiGHS MILP Optimization & Non-Mutating What-If Simulator:** Cold-chain (`2–8°C`) and FEFO-constrained transfers with human approval, plus isolated What-If simulations that never modify production data.
+8. **5-Agent Operational AI Assistant:** Failure-isolated 5-agent orchestrator with deterministic RAG protocols and optional Gemini Flash synthesis (`GEMINI_API_KEY`).
 
 ---
 
@@ -39,14 +37,10 @@ cd frontend
 npm install
 npm run dev
 ```
-Open `http://localhost:5173`.
 
 ### 3. Run Tests & Checks
 ```bash
-# Backend tests & linter
 backend/.venv/Scripts/python.exe -m pytest backend/tests -v --cov=backend/app
 backend/.venv/Scripts/ruff.exe check backend
-
-# Frontend tests, type-check & production build
 cd frontend && npm test && npm run lint && npm run build
 ```

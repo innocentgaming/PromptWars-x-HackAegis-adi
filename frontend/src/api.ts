@@ -1,10 +1,13 @@
 import type {
+  AppointmentRecord,
+  BloodRequestRecord,
   EmergencyCase,
   NetworkOverview,
   OrchestratorBrief,
-  SimulationStepResponse,
+  PatientRecord,
   TransferRecommendation,
   UserRole,
+  WhatIfSimulationResponse,
 } from "./types";
 
 const API_BASE =
@@ -59,11 +62,40 @@ export async function dispatchEmergency(
     origin_y: number;
   }
 ): Promise<EmergencyCase> {
-  return request(
-    "/api/emergencies",
-    { method: "POST", body: JSON.stringify(payload) },
-    token
-  );
+  return request("/api/emergencies", { method: "POST", body: JSON.stringify(payload) }, token);
+}
+
+export async function closeEmergency(token: string, emergencyId: string): Promise<EmergencyCase> {
+  return request(`/api/emergencies/${encodeURIComponent(emergencyId)}/close`, { method: "POST" }, token);
+}
+
+export async function createPatient(
+  token: string,
+  payload: { alias: string; age_group: string; blood_group: string; assigned_facility_id: string }
+): Promise<PatientRecord> {
+  return request("/api/patients", { method: "POST", body: JSON.stringify(payload) }, token);
+}
+
+export async function createAppointment(
+  token: string,
+  payload: { patient_id: string; facility_id: string; department: string; scheduled_for: string }
+): Promise<AppointmentRecord> {
+  return request("/api/appointments", { method: "POST", body: JSON.stringify(payload) }, token);
+}
+
+export async function cancelAppointment(token: string, appointmentId: string): Promise<AppointmentRecord> {
+  return request(`/api/appointments/${encodeURIComponent(appointmentId)}/cancel`, { method: "POST" }, token);
+}
+
+export async function createBloodRequest(
+  token: string,
+  payload: { facility_id: string; blood_group: string; units: number; clinical_note: string }
+): Promise<BloodRequestRecord> {
+  return request("/api/blood-bank/requests", { method: "POST", body: JSON.stringify(payload) }, token);
+}
+
+export async function approveBloodRequest(token: string, requestId: string): Promise<BloodRequestRecord> {
+  return request(`/api/blood-bank/requests/${encodeURIComponent(requestId)}/approve`, { method: "POST" }, token);
 }
 
 export async function decideTransfer(
@@ -88,19 +120,24 @@ export async function fetchOrchestratorBrief(
     "/api/orchestrator/brief",
     {
       method: "POST",
-      body: JSON.stringify({
-        focus_facility_id: focusFacilityId || null,
-        question,
-      }),
+      body: JSON.stringify({ focus_facility_id: focusFacilityId || null, question }),
     },
     token
   );
 }
 
-export async function advanceSimulation(token: string): Promise<SimulationStepResponse> {
-  return request("/api/simulation/step", { method: "POST" }, token);
+export async function runWhatIfSimulation(
+  token: string,
+  payload: {
+    target_facility_id: string;
+    demand_surge_multiplier: number;
+    supply_delay_days: number;
+    bed_reduction_pct: number;
+  }
+): Promise<WhatIfSimulationResponse> {
+  return request("/api/simulations/what-if", { method: "POST", body: JSON.stringify(payload) }, token);
 }
 
-export async function resetSimulation(token: string): Promise<{ status: string }> {
-  return request("/api/simulation/reset", { method: "POST" }, token);
+export async function resetDemo(token: string): Promise<{ status: string }> {
+  return request("/api/demo/reset", { method: "POST" }, token);
 }

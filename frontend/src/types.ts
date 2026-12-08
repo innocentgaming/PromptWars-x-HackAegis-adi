@@ -1,9 +1,16 @@
-export type UserRole = "patient" | "ambulance" | "hospital" | "doctor" | "admin";
+export type UserRole =
+  | "system_admin"
+  | "hospital_admin"
+  | "doctor"
+  | "emergency_coordinator"
+  | "inventory_manager"
+  | "analyst";
 
 export interface Facility {
   id: string;
   name: string;
   city_zone: string;
+  contact_phone: string;
   x: number;
   y: number;
   icu_beds_total: number;
@@ -12,6 +19,8 @@ export interface Facility {
   er_beds_available: number;
   cold_chain_capable: boolean;
   surge_multiplier: number;
+  availability_source: "verified" | "reported" | "unknown";
+  last_updated_at: string;
 }
 
 export interface MedicineBatch {
@@ -20,6 +29,7 @@ export interface MedicineBatch {
   item_id: string;
   item_name: string;
   category: "medicine" | "blood" | "oxygen";
+  supplier: string;
   quantity: number;
   safety_stock: number;
   daily_burn_base: number;
@@ -37,6 +47,7 @@ export interface AmbulanceUnit {
   assigned_emergency_id: string | null;
   target_facility_id: string | null;
   eta_minutes: number;
+  location_source: string;
 }
 
 export interface EmergencyCase {
@@ -50,11 +61,45 @@ export interface EmergencyCase {
   origin_y: number;
   assigned_facility_id: string;
   assigned_facility_name: string;
+  facility_availability_source: "verified" | "reported" | "unknown";
   ambulance_id: string;
   eta_minutes: number;
   match_score: number;
   match_reason: string;
   status: string;
+  created_at: string;
+}
+
+export interface PatientRecord {
+  id: string;
+  alias: string;
+  age_group: string;
+  blood_group: string;
+  assigned_facility_id: string;
+  status: "active" | "discharged";
+  created_at: string;
+}
+
+export interface AppointmentRecord {
+  id: string;
+  patient_id: string;
+  patient_alias: string;
+  facility_id: string;
+  department: string;
+  scheduled_for: string;
+  status: "scheduled" | "completed" | "cancelled";
+  created_at: string;
+}
+
+export interface BloodRequestRecord {
+  id: string;
+  facility_id: string;
+  facility_name: string;
+  blood_group: string;
+  units: number;
+  clinical_note: string;
+  compatibility_verified_by_human: boolean;
+  status: "pending_verification" | "approved" | "rejected";
   created_at: string;
 }
 
@@ -73,9 +118,13 @@ export interface ForecastResult {
   risk_level: "critical" | "warning" | "stable";
   is_anomaly: boolean;
   anomaly_score: number;
+  anomaly_note: string;
   holdout_mae: number;
+  baseline_mae: number;
   holdout_wape: number;
   model_used: string;
+  model_version: string;
+  generated_at: string;
 }
 
 export interface TransferRecommendation {
@@ -92,6 +141,7 @@ export interface TransferRecommendation {
   cold_chain_verified: boolean;
   fefo_expiry_days: number;
   urgency_reason: string;
+  assumptions: string;
   status: "recommended" | "approved" | "rejected" | "escalated";
 }
 
@@ -109,10 +159,12 @@ export interface NetworkOverview {
   batches: MedicineBatch[];
   ambulances: AmbulanceUnit[];
   emergencies: EmergencyCase[];
+  patients: PatientRecord[];
+  appointments: AppointmentRecord[];
+  blood_requests: BloodRequestRecord[];
   forecasts: ForecastResult[];
   transfers: TransferRecommendation[];
   audit_log: AuditEntry[];
-  simulation_step: number;
 }
 
 export interface AgentReport {
@@ -129,11 +181,16 @@ export interface OrchestratorBrief {
   rag_protocols: string[];
   agent_reports: AgentReport[];
   recommended_actions: string[];
+  safety_notice: string;
 }
 
-export interface SimulationStepResponse {
-  step: number;
-  title: string;
-  description: string;
-  events_triggered: string[];
+export interface WhatIfSimulationResponse {
+  hypothetical_label: string;
+  target_facility_name: string;
+  baseline_critical_count: number;
+  simulated_critical_count: number;
+  simulated_milp_transfers_needed: number;
+  projected_icu_beds_available: number;
+  simulated_forecasts: ForecastResult[];
+  simulated_transfers: TransferRecommendation[];
 }

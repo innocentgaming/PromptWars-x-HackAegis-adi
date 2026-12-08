@@ -20,10 +20,10 @@ from ..models import (
 )
 
 CLINICAL_RAG_PROTOCOLS: dict[str, str] = {
-    "critical_stockout": "WHO Essential Medicines Protocol §4.2: Trigger inter-facility MILP redistribution when facility runway falls below 48h or safety stock threshold.",
+    "critical_stockout": "WHO Essential Medicines Protocol §4.2: Recommend inter-facility MILP redistribution when facility runway falls below 48h or safety stock threshold.",
     "cold_chain": "CDC Vaccine & Biologics Cold-Chain Standard (2°C–8°C): Verify active thermal logger & recipient cold-chain readiness prior to insulin or blood product dispatch.",
     "fefo": "Good Distribution Practice (FEFO): Prioritize earliest valid batch with >=7 days post-transit shelf life to eliminate preventable expiry waste.",
-    "surge_routing": "Emergency Triage Coupling Rule: Divert incoming trauma/critical ambulances away from facilities with <2 ICU beds or <48h critical stock runway.",
+    "human_governance": "MediGrid Governance Rule: No autonomous clinical triage, diagnosis, or stock transfer. AI recommends; authorized humans decide.",
 }
 
 
@@ -48,34 +48,44 @@ async def generate_orchestrator_brief(
         triage_summary = f"Focused on {fac_name}: {len([e for e in active_ems if e.assigned_facility_id == focus_facility_id])} active incoming emergencies."
         supply_summary = f"{len([f for f in fac_fc if f.risk_level == RiskLevel.CRITICAL])} critical items at {fac_name}."
     else:
-        triage_summary = f"{len(active_ems)} active emergencies routed across {len(facilities)} facilities."
-        supply_summary = f"{len(critical_forecasts)} critical stockout risks and {len(anomalies)} burn-rate anomalies detected."
+        triage_summary = f"{len(active_ems)} active emergencies coordinated across {len(facilities)} facilities."
+        supply_summary = f"{len(critical_forecasts)} critical stockout risks and {len(anomalies)} anomaly investigation signals."
 
     agent_reports = [
         AgentReport(
-            agent_name="1. Triage & Surge Agent",
+            agent_name="1. Emergency Operations Agent",
             status="ok",
             summary=triage_summary,
             findings=[
-                f"{e.id}: {e.condition} ({e.severity.value}) -> {e.assigned_facility_name} via {e.ambulance_id} (ETA {e.eta_minutes}m)"
+                f"{e.id}: {e.condition} ({e.severity.value}) -> {e.assigned_facility_name} ({e.facility_availability_source.value}) via {e.ambulance_id} (ETA {e.eta_minutes}m)"
                 for e in active_ems[:4]
             ]
             or ["No active emergency dispatches."],
         ),
         AgentReport(
-            agent_name="2. ML Stockout Forecaster Agent",
+            agent_name="2. Inventory Intelligence Agent",
+            status="ok",
+            summary=f"Monitoring FEFO expiry & {len(anomalies)} anomaly investigation signal(s).",
+            findings=[
+                f"{f.facility_name} | {f.item_name}: {f.anomaly_note}"
+                for f in anomalies[:3]
+            ]
+            or ["All monitored batches within expected consumption variance."],
+        ),
+        AgentReport(
+            agent_name="3. Demand Forecasting Agent",
             status="ok",
             summary=supply_summary,
             findings=[
-                f"{f.facility_name} | {f.item_name}: {f.days_remaining}d runway (90% CI: {f.ci_90_low}–{f.ci_90_high}d, +{f.surge_uplift_pct}% surge)"
+                f"{f.facility_name} | {f.item_name}: {f.days_remaining}d runway (90% CI: {f.ci_90_low}–{f.ci_90_high}d, MAE {f.holdout_mae} vs baseline {f.baseline_mae})"
                 for f in critical_forecasts[:4]
             ]
             or ["All monitored items are currently above critical thresholds."],
         ),
         AgentReport(
-            agent_name="3. MILP Logistics Agent",
+            agent_name="4. Resource Optimization Agent",
             status="ok",
-            summary=f"{len(transfers)} constraint-verified transfer(s) computed by SciPy HiGHS.",
+            summary=f"{len(transfers)} SciPy HiGHS MILP transfer(s) computed (cold-chain & FEFO constrained).",
             findings=[
                 f"{t.id}: Move {t.quantity}x {t.item_name} ({t.from_facility_name} -> {t.to_facility_name}, batch {t.batch_id}, FEFO {t.fefo_expiry_days}d)"
                 for t in transfers[:4]
@@ -83,22 +93,12 @@ async def generate_orchestrator_brief(
             or ["No inter-facility transfers required at this moment."],
         ),
         AgentReport(
-            agent_name="4. Cold-Chain & FEFO Safety Agent",
+            agent_name="5. Reporting & Insights Agent",
             status="ok",
-            summary="Verified 2–8°C cold-chain & >=7-day post-transit shelf-life compliance.",
-            findings=[
-                f"{t.id}: Cold-chain={'VERIFIED' if t.cold_chain_verified else 'BLOCKED'}, Batch expiry={t.fefo_expiry_days}d"
-                for t in transfers[:3]
-            ]
-            or ["All active batches pass FEFO and cold-chain checks."],
-        ),
-        AgentReport(
-            agent_name="5. Command Escalation Agent",
-            status="ok",
-            summary="Human-in-the-loop governance active for Admin & Escalation Doctor.",
+            summary="Human-in-the-loop governance active. AI recommends; authorized staff decide.",
             findings=[
                 (
-                    f"Pending approvals: {len([t for t in transfers if t.status.value == 'recommended'])} transfer(s), "
+                    f"Pending human approvals: {len([t for t in transfers if t.status.value == 'recommended'])} transfer(s), "
                     f"{len([e for e in emergencies if e.status == EmergencyStatus.ESCALATED])} escalated emergency(s)."
                 )
             ],
@@ -109,30 +109,30 @@ async def generate_orchestrator_brief(
         CLINICAL_RAG_PROTOCOLS["critical_stockout"],
         CLINICAL_RAG_PROTOCOLS["cold_chain"],
         CLINICAL_RAG_PROTOCOLS["fefo"],
-        CLINICAL_RAG_PROTOCOLS["surge_routing"],
+        CLINICAL_RAG_PROTOCOLS["human_governance"],
     ]
 
     recommended_actions = [
-        f"Approve transfer {t.id}: {t.quantity}x {t.item_name} from {t.from_facility_name} to {t.to_facility_name}."
+        f"Review & approve transfer {t.id}: {t.quantity}x {t.item_name} from {t.from_facility_name} to {t.to_facility_name}."
         for t in transfers[:3]
     ]
     if not recommended_actions:
         recommended_actions.append("Continue live telemetry monitoring; regional supply & bed capacity are balanced.")
 
     fallback_summary = (
-        f"AegisMed AI Command Brief: {len(active_ems)} active emergency dispatches, "
-        f"{len(critical_forecasts)} critical stockout alerts, and {len(transfers)} MILP-verified redistribution plans ready. "
-        f"{'Query addressed: ' + question if question else 'All systems operating with surge-aware routing.'}"
+        f"MediGrid AI Operational Brief: {len(active_ems)} active emergency dispatches, "
+        f"{len(critical_forecasts)} critical stockout warnings, and {len(transfers)} MILP-recommended redistribution plans awaiting human review. "
+        f"{'Query addressed: ' + question if question else 'Advisory only — authorized staff retain all approval decisions.'}"
     )
 
     synthesis_mode: str = "deterministic-rag"
     executive_summary = fallback_summary
 
-    # Optional Gemini Flash enhancement (fails gracefully to deterministic-rag)
     if settings.gemini_api_key:
         prompt = (
-            "You are the AegisMed AI Clinical Command Brief synthesizer. "
+            "You are the MediGrid AI Operational Brief synthesizer. "
             "Summarize the current hospital emergency & medicine supply state in 3 concise, actionable sentences. "
+            "Never claim autonomous medical diagnosis. "
             f"Context: {triage_summary} {supply_summary} Transfers: {len(transfers)}. "
             f"Top alerts: {[f.facility_name + ' ' + f.item_name + ' ' + str(f.days_remaining) + 'd' for f in critical_forecasts[:3]]}. "
             f"Operator question: {question or 'Provide immediate command priorities.'}"

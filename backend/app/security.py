@@ -1,4 +1,4 @@
-"""Authentication, RBAC, rate limiting, and security headers."""
+"""Authentication, password hashing, RBAC, rate limiting, and security headers."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable
@@ -19,6 +20,36 @@ from .config import settings
 from .models import UserRole
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def hash_password(password: str, salt: bytes | None = None) -> str:
+    """Hash a password using PBKDF2-HMAC-SHA256 with a per-user random salt."""
+    actual_salt = salt or os.urandom(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), actual_salt, 120_000)
+    return f"{base64.b64encode(actual_salt).decode('ascii')}${base64.b64encode(digest).decode('ascii')}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """Verify a plaintext password against a stored PBKDF2-HMAC-SHA256 hash."""
+    try:
+        salt_b64, digest_b64 = stored_hash.split("$", 1)
+        salt = base64.b64decode(salt_b64)
+        expected = base64.b64decode(digest_b64)
+    except (ValueError, TypeError):
+        return False
+    actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 120_000)
+    return hmac.compare_digest(expected, actual)
+
+
+# Synthetic demo accounts (hashes generated at startup, never hardcoded plaintext secrets in tokens)
+DEMO_USERS: dict[str, tuple[UserRole, str, str]] = {
+    "sysadmin": (UserRole.SYSTEM_ADMIN, "System Administrator", hash_password("medigrid-demo")),
+    "hospadmin": (UserRole.HOSPITAL_ADMIN, "Hospital Administrator", hash_password("medigrid-demo")),
+    "doctor": (UserRole.DOCTOR, "Dr. Priya Nair", hash_password("medigrid-demo")),
+    "coordinator": (UserRole.EMERGENCY_COORDINATOR, "Emergency Coordinator", hash_password("medigrid-demo")),
+    "inventory": (UserRole.INVENTORY_MANAGER, "Inventory Manager", hash_password("medigrid-demo")),
+    "analyst": (UserRole.ANALYST, "Operations Analyst", hash_password("medigrid-demo")),
+}
 
 
 def _b64encode(data: bytes) -> str:
