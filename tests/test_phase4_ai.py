@@ -142,3 +142,23 @@ def test_model_service_apis_history_anomalies_and_evaluation(client: TestClient)
     assert opt_run.status_code == 200
     assert opt_run.json()["solver_status"] in {"optimal", "no_transfer_needed", "infeasible"}
     assert len(opt_run.json()["constraint_summary"]) >= 3
+
+    # Invalid requests & safe failure handling
+    assert client.post("/api/v1/ai/forecasts/generate?horizon_days=0", headers=headers).status_code == 422
+    assert client.post("/api/v1/ai/forecasts/generate?horizon_days=90", headers=headers).status_code == 422
+    assert (
+        client.patch(
+            "/api/v1/ai/anomalies/ANM-DOES-NOT-EXIST/investigate",
+            headers=headers,
+            json={"investigation_status": "resolved", "note": "N/A"},
+        ).status_code
+        == 404
+    )
+    assert (
+        client.patch(
+            "/api/v1/ai/anomalies/ANM-DOES-NOT-EXIST/investigate",
+            headers=headers,
+            json={"investigation_status": "invalid_status"},
+        ).status_code
+        == 422
+    )

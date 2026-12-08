@@ -26,17 +26,19 @@ def _ewma_series(series: np.ndarray, alpha: float = 0.35) -> float:
     return val
 
 
-def _metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float]:
+def _metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float | None]:
     err = y_pred - y_true
     abs_err = np.abs(err)
     mae = float(np.mean(abs_err))
     rmse = float(np.sqrt(np.mean(err**2)))
     denom = float(np.sum(np.abs(y_true)))
     wape = (float(np.sum(abs_err)) / denom * 100.0) if denom > 1e-6 else 0.0
+    mape = float(np.mean(abs_err / y_true) * 100.0) if bool(np.all(y_true > 1e-6)) else None
     bias = float(np.mean(err))
     return {
         "mae": round(mae, 3),
         "rmse": round(rmse, 3),
+        "mape": round(mape, 2) if mape is not None else None,
         "wape": round(min(999.0, wape), 2),
         "bias": round(bias, 3),
     }
