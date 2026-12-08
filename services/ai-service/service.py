@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import json
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -48,15 +49,26 @@ def get_ai_readiness() -> dict[str, object]:
     }
 
 
+_FORECAST_CACHE: dict[tuple[int, int, int, int], tuple[float, list[dict[str, object]]]] = {}
+
+
 def run_forecasts(db: Session, *, horizon_days: int = 7, persist: bool = False) -> list[dict[str, object]]:
     mod = _load_ai_module("ai.forecasting.engine")
     hospitals = list(db.query(HospitalModel).all())
     medicines = list(db.query(MedicineModel).all())
     batches = list(db.query(InventoryBatchModel).all())
     emergencies = list(db.query(EmergencyRequestModel).all())
+
+    cache_key = (len(batches), sum(b.quantity for b in batches), len(emergencies), horizon_days)
+    now_mono = time.monotonic()
+    cached = _FORECAST_CACHE.get(cache_key)
+    if cached is not None and (now_mono - cached[0]) < 15.0 and not persist:
+        return cached[1]
+
     results = mod.compute_forecasts_from_records(
         hospitals, medicines, batches, emergencies, horizon_days=horizon_days
     )
+    _FORECAST_CACHE[cache_key] = (now_mono, results)
     if persist:
         for r in results:
             db.add(
@@ -137,13 +149,15 @@ def investigate_anomaly(
     return rec
 
 
-def run_optimizations(db: Session, *, persist: bool = False) -> dict[str, object]:
+def run_optimizations(
+    db: Session, *, persist: bool = False, forecasts: list[dict[str, object]] | None = None
+) -> dict[str, object]:
     opt_mod = _load_ai_module("ai.optimization.engine")
     hospitals = list(db.query(HospitalModel).all())
     medicines = list(db.query(MedicineModel).all())
     batches = list(db.query(InventoryBatchModel).all())
-    forecasts = run_forecasts(db, persist=False)
-    result = opt_mod.compute_milp_recommendations(hospitals, medicines, batches, forecasts)
+    fc_list = forecasts if forecasts is not None else run_forecasts(db, persist=False)
+    result = opt_mod.compute_milp_recommendations(hospitals, medicines, batches, fc_list)
     if persist:
         from datetime import UTC, datetime
 

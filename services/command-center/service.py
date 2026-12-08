@@ -116,17 +116,29 @@ def get_command_center_snapshot(db: Session, ai_svc) -> dict[str, object]:
     recommendations: list[dict[str, object]] = []
     try:
         forecasts = ai_svc.run_forecasts(db, horizon_days=7, persist=False)
-        opt_res = ai_svc.run_optimizations(db, persist=False)
+        opt_res = ai_svc.run_optimizations(db, persist=False, forecasts=forecasts)
         recommendations = list(opt_res.get("recommendations", []))
     except Exception as exc:
         logger.warning("AI intelligence degraded in command center: %s", exc)
         ai_status = "unavailable"
         ai_error = "AI forecasting/optimization temporarily unavailable; core emergency workflows active."
 
+    # Batch-load valid INSULIN batches in a single query to avoid N+1 per hospital
+    today_str = now.date().isoformat()
+    insulin_batches = list(
+        db.query(InventoryBatchModel)
+        .filter(InventoryBatchModel.item_id == "INSULIN", InventoryBatchModel.expiry_date >= today_str)
+        .all()
+    )
+    ins_by_fac: dict[str, tuple[int, int]] = {}
+    for b in insulin_batches:
+        v_prev, r_prev = ins_by_fac.get(b.facility_id, (0, 0))
+        ins_by_fac[b.facility_id] = (v_prev + b.quantity, r_prev + b.reserved_quantity)
+
     readiness = []
     for h in hospitals:
         freshness = compute_freshness(h, now=now)
-        ins_stock = compute_usable_stock(db, h.id, "INSULIN")
+        v_qty, r_qty = ins_by_fac.get(h.id, (0, 0))
         readiness.append(
             {
                 "hospital_id": h.id,
@@ -136,8 +148,8 @@ def get_command_center_snapshot(db: Session, ai_svc) -> dict[str, object]:
                 "icu_beds_total": h.icu_beds_total,
                 "er_beds_available": h.er_beds_available,
                 "er_beds_total": h.er_beds_total,
-                "usable_insulin_stock": ins_stock["usable_stock"],
-                "reserved_insulin_units": ins_stock["reserved_units"],
+                "usable_insulin_stock": max(0, v_qty - r_qty),
+                "reserved_insulin_units": r_qty,
                 "freshness": freshness,
                 "data_source": h.availability_source,
                 "last_updated_at": h.last_updated_at,
