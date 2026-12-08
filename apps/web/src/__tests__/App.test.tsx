@@ -37,6 +37,9 @@ vi.mock("../api/client", () => ({
     getCommandCenter: vi.fn(),
     transitionEmergency: vi.fn(),
     submitApproval: vi.fn(),
+    runAgents: vi.fn(),
+    listAgentHistory: vi.fn(),
+    listSimHistory: vi.fn(),
   },
 }));
 
@@ -139,6 +142,15 @@ describe("MediGrid AI Phase 3 Unified Frontend", () => {
       ],
       pending_transfers: [],
       audit_timeline: [],
+    });
+    vi.mocked(api.runAgents).mockResolvedValue({
+      trace_id: "TRC-MOCK01",
+      synthesis_mode: "deterministic",
+      executive_summary: "5-Agent brief ready.",
+      agent_reports: [
+        { agent: "1. Emergency Operations Agent", tool_used: "read_emergency_summary", status: "ok", summary: "OK" },
+      ],
+      safety_notice: "Advisory only: AI recommends; authorized humans decide.",
     });
   });
 

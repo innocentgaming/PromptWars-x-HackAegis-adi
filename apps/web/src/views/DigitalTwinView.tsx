@@ -6,6 +6,7 @@ interface DigitalTwinViewProps {
   auditLogs: any[];
   canSimulate: boolean;
   onRunSimulation: (payload: Record<string, unknown>) => Promise<any>;
+  onRunAgents: (query: string) => Promise<any>;
 }
 
 export function DigitalTwinView({
@@ -13,12 +14,19 @@ export function DigitalTwinView({
   auditLogs,
   canSimulate,
   onRunSimulation,
+  onRunAgents,
 }: DigitalTwinViewProps) {
   const [facId, setFacId] = useState(hospitals[0]?.id || "FAC-CENTRAL");
   const [surge, setSurge] = useState(2.0);
   const [delayDays, setDelayDays] = useState(2);
   const [bedDrop, setBedDrop] = useState(25);
+  const [shortagePct, setShortagePct] = useState(15);
+  const [workloadAdd, setWorkloadAdd] = useState(1);
+  const [enableRedist, setEnableRedist] = useState(true);
   const [simResult, setSimResult] = useState<any | null>(null);
+
+  const [agentQuery, setAgentQuery] = useState("");
+  const [agentResult, setAgentResult] = useState<any | null>(null);
 
   const runSim = async () => {
     const res = await onRunSimulation({
@@ -26,14 +34,61 @@ export function DigitalTwinView({
       demand_surge_multiplier: Number(surge),
       supply_delay_days: Number(delayDays),
       bed_reduction_pct: Number(bedDrop),
+      stock_shortage_pct: Number(shortagePct),
+      enable_redistribution: enableRedist,
+      emergency_workload_add: Number(workloadAdd),
     });
     setSimResult(res);
   };
 
+  const runOrch = async () => {
+    const res = await onRunAgents(agentQuery);
+    setAgentResult(res);
+  };
+
   return (
     <div>
+      <section className="card" aria-labelledby="ai-assist-title">
+        <h2 id="ai-assist-title">5-Agent AI Assistant &amp; Activity View</h2>
+        <p className="muted" style={{ marginBottom: "0.75rem" }}>
+          Tool-restricted, PHI-redacted read-only agents. Advisory only — human approval required for all actions.
+        </p>
+        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "0.85rem" }}>
+          <input
+            aria-label="Ask AI Assistant"
+            placeholder="Ask about readiness, shortages, or MILP constraints..."
+            value={agentQuery}
+            onChange={(e) => setAgentQuery(e.target.value)}
+            style={{ flex: 1, minWidth: 240, padding: "0.45rem 0.65rem", borderRadius: "0.4rem", border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)" }}
+          />
+          <button type="button" className="btn" onClick={runOrch}>
+            Run 5-Agent Brief
+          </button>
+        </div>
+
+        {agentResult && (
+          <div>
+            <div className="banner">
+              <StatusBadge label={`Trace ${agentResult.trace_id} · ${agentResult.synthesis_mode}`} variant="info" />
+              <p style={{ margin: "0.45rem 0 0.25rem" }}>{agentResult.executive_summary}</p>
+              <small className="muted">{agentResult.safety_notice}</small>
+            </div>
+            <div className="grid-2">
+              {(agentResult.agent_reports || []).map((a: any) => (
+                <div key={a.agent} className="card" style={{ marginBottom: 0 }}>
+                  <strong>{a.agent}</strong>{" "}
+                  <StatusBadge label={a.status} variant={a.status === "ok" ? "good" : "warn"} />
+                  <div className="muted" style={{ margin: "0.25rem 0" }}>Tool: <code>{a.tool_used}</code></div>
+                  <div>{a.summary}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
       <section className="card" aria-labelledby="dt-title">
-        <h2 id="dt-title">Hypothetical What-If Digital Twin Simulator</h2>
+        <h2 id="dt-title">6-Scenario Hypothetical Digital Twin Simulator</h2>
         <p className="muted" style={{ marginBottom: "0.85rem" }}>
           Runs on isolated deep-copied records. Production/operational tables are never modified.
         </p>
@@ -59,7 +114,21 @@ export function DigitalTwinView({
             <label htmlFor="sim-bed">ICU Reduction (%)</label>
             <input id="sim-bed" type="number" min={0} max={80} value={bedDrop} onChange={(e) => setBedDrop(Number(e.target.value))} />
           </div>
+          <div className="field">
+            <label htmlFor="sim-short">Stock Shortage (%)</label>
+            <input id="sim-short" type="number" min={0} max={90} value={shortagePct} onChange={(e) => setShortagePct(Number(e.target.value))} />
+          </div>
+          <div className="field">
+            <label htmlFor="sim-work">Added Emergencies</label>
+            <input id="sim-work" type="number" min={0} max={20} value={workloadAdd} onChange={(e) => setWorkloadAdd(Number(e.target.value))} />
+          </div>
         </div>
+
+        <label style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", marginBottom: "0.85rem", fontSize: "0.86rem" }}>
+          <input type="checkbox" checked={enableRedist} onChange={(e) => setEnableRedist(e.target.checked)} />
+          Enable MILP Inventory Redistribution in Scenario
+        </label>
+        <br />
 
         <button type="button" className="btn" disabled={!canSimulate} onClick={runSim}>
           Run Hypothetical Simulation

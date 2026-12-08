@@ -97,4 +97,8 @@ export const api = {
     apiFetch<any>(`/api/v1/emergencies/${id}/transition`, { method: "POST", body: JSON.stringify({ target_state, note }) }, token),
   submitApproval: (token: string, body: Record<string, unknown>) =>
     apiFetch<any>("/api/v1/approvals", { method: "POST", body: JSON.stringify(body) }, token),
+  runAgents: (token: string, query: string) =>
+    apiFetch<any>("/api/v1/ai/agents/run", { method: "POST", body: JSON.stringify({ query }) }, token),
+  listAgentHistory: (token: string) => apiFetch<any[]>("/api/v1/ai/agents/history", {}, token),
+  listSimHistory: (token: string) => apiFetch<any[]>("/api/v1/ai/simulations/history", {}, token),
 };

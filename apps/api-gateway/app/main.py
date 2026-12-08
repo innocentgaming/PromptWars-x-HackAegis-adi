@@ -252,6 +252,16 @@ class SimulateRequest(BaseModel):
     demand_surge_multiplier: float = Field(default=2.0, ge=1.0, le=5.0)
     supply_delay_days: int = Field(default=2, ge=0, le=14)
     bed_reduction_pct: int = Field(default=25, ge=0, le=80)
+    stock_shortage_pct: int = Field(default=0, ge=0, le=90)
+    enable_redistribution: bool = True
+    emergency_workload_add: int = Field(default=0, ge=0, le=20)
+    scenario_seed: int = Field(default=42, ge=1, le=99999)
+
+
+class AgentRunRequest(BaseModel):
+    query: str = Field(default="", max_length=300)
+    selected_agents: list[str] | None = None
+    requested_tool: str | None = None
 
 
 # --- Health ---
@@ -1498,20 +1508,103 @@ def get_ai_optimizations(
     return list(res.get("recommendations", []))  # type: ignore[arg-type]
 
 
+@app.post("/api/v1/ai/agents/run")
+async def run_agents_endpoint(
+    req: AgentRunRequest,
+    request: Request,
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, object]:
+    import importlib
+
+    orch_mod = importlib.import_module("ai.agents.orchestrator")
+    try:
+        res = await ai_svc.run_multi_agent_orchestrator(
+            db,
+            actor_id=actor.user_id,
+            role=actor.role.value,
+            query=req.query,
+            selected_agents=req.selected_agents,
+            requested_tool=req.requested_tool,
+        )
+    except orch_mod.PromptInjectionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except orch_mod.UnauthorizedAgentToolError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    audit_svc.record_audit_event(
+        db,
+        actor_id=actor.user_id,
+        actor_role=actor.role.value,
+        actor_name=actor.actor_name,
+        action="AI_AGENTS_RUN",
+        target_resource=f"trace:{res['trace_id']}",
+        request_id=_req_id(request),
+        result="success",
+    )
+    return res
+
+
+@app.get("/api/v1/ai/agents/history")
+def get_agents_history(
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[dict[str, object]]:
+    _ = actor
+    return [
+        {
+            "trace_id": a.trace_id,
+            "actor_role": a.actor_role,
+            "query_summary": a.query_summary,
+            "agents_executed": a.agents_executed,
+            "synthesis_mode": a.synthesis_mode,
+            "status": a.status,
+            "duration_ms": a.duration_ms,
+            "created_at": a.created_at,
+        }
+        for a in ai_svc.list_agent_history(db)
+    ]
+
+
+@app.get("/api/v1/ai/simulations/history")
+def get_simulations_history(
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[dict[str, object]]:
+    _ = actor
+    return [
+        {
+            "id": s.id,
+            "target_facility_id": s.target_facility_id,
+            "baseline_critical": s.baseline_critical,
+            "simulated_critical": s.simulated_critical,
+            "scenario_seed": s.scenario_seed,
+            "created_at": s.created_at,
+        }
+        for s in ai_svc.list_simulation_history(db)
+    ]
+
+
 @app.post("/api/v1/ai/simulate")
 def run_ai_simulation(
     req: SimulateRequest,
     actor: Annotated[ActorContext, Depends(require_roles(UserRole.SYSTEM_ADMIN, UserRole.HOSPITAL_ADMIN, UserRole.ANALYST))],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, object]:
-    _ = actor
     try:
         return ai_svc.run_simulation(
             db,
+            actor_id=actor.user_id,
             target_facility_id=req.target_facility_id,
             demand_surge_multiplier=req.demand_surge_multiplier,
             supply_delay_days=req.supply_delay_days,
             bed_reduction_pct=req.bed_reduction_pct,
+            stock_shortage_pct=req.stock_shortage_pct,
+            enable_redistribution=req.enable_redistribution,
+            emergency_workload_add=req.emergency_workload_add,
+            scenario_seed=req.scenario_seed,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

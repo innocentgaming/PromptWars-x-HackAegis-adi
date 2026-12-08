@@ -298,3 +298,30 @@ class ApprovalRecordModel(Base):
     actor_role: Mapped[str] = mapped_column(String(32), nullable=False)
     actor_name: Mapped[str] = mapped_column(String(80), nullable=False)
     created_at: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+
+
+class AgentExecutionLogModel(Base):
+    __tablename__ = "agent_execution_logs"
+
+    trace_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    actor_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    actor_role: Mapped[str] = mapped_column(String(32), nullable=False)
+    query_summary: Mapped[str] = mapped_column(String(240), nullable=False)
+    agents_executed: Mapped[str] = mapped_column(String(200), nullable=False)
+    synthesis_mode: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+
+
+class SimulationRunModel(Base):
+    __tablename__ = "simulation_runs"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    actor_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_facility_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    assumptions_json: Mapped[str] = mapped_column(Text, nullable=False)
+    baseline_critical: Mapped[int] = mapped_column(Integer, nullable=False)
+    simulated_critical: Mapped[int] = mapped_column(Integer, nullable=False)
+    scenario_seed: Mapped[int] = mapped_column(Integer, default=42, nullable=False)
+    created_at: Mapped[str] = mapped_column(String(48), nullable=False, index=True)

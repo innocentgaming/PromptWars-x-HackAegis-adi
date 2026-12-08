@@ -374,6 +374,7 @@ export function App() {
               auditLogs={auditLogs}
               canSimulate={["system_admin", "hospital_admin", "analyst"].includes(role)}
               onRunSimulation={(p) => api.runSimulation(tok, p)}
+              onRunAgents={(q) => api.runAgents(tok, q)}
             />
           )}
         </main>

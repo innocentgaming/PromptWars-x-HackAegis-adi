@@ -11,13 +11,16 @@ from pathlib import Path
 from sqlalchemy.orm import Session
 
 from database.models import (
+    AgentExecutionLogModel,
     AnomalyRecordModel,
+    AuditEventModel,
     EmergencyRequestModel,
     HospitalModel,
     InventoryBatchModel,
     MedicineModel,
     OptimizationRecordModel,
     PredictionLogModel,
+    SimulationRunModel,
     StockMovementModel,
 )
 
@@ -167,17 +170,22 @@ def run_optimizations(db: Session, *, persist: bool = False) -> dict[str, object
 def run_simulation(
     db: Session,
     *,
+    actor_id: str = "USR-DEMO",
     target_facility_id: str,
     demand_surge_multiplier: float,
     supply_delay_days: int,
     bed_reduction_pct: int,
+    stock_shortage_pct: int = 0,
+    enable_redistribution: bool = True,
+    emergency_workload_add: int = 0,
+    scenario_seed: int = 42,
 ) -> dict[str, object]:
     sim_mod = _load_ai_module("ai.digital-twin.simulator")
     hospitals = list(db.query(HospitalModel).all())
     medicines = list(db.query(MedicineModel).all())
     batches = list(db.query(InventoryBatchModel).all())
     emergencies = list(db.query(EmergencyRequestModel).all())
-    return sim_mod.run_non_mutating_simulation(
+    res = sim_mod.run_non_mutating_simulation(
         hospitals,
         medicines,
         batches,
@@ -186,4 +194,116 @@ def run_simulation(
         demand_surge_multiplier=demand_surge_multiplier,
         supply_delay_days=supply_delay_days,
         bed_reduction_pct=bed_reduction_pct,
+        stock_shortage_pct=stock_shortage_pct,
+        enable_redistribution=enable_redistribution,
+        emergency_workload_add=emergency_workload_add,
+        scenario_seed=scenario_seed,
+    )
+    from datetime import UTC, datetime
+
+    db.add(
+        SimulationRunModel(
+            id=str(res["simulation_id"]),
+            actor_id=actor_id,
+            target_facility_id=target_facility_id,
+            assumptions_json=json.dumps(res["assumptions"]),
+            baseline_critical=int(res["baseline_critical_count"]),
+            simulated_critical=int(res["simulated_critical_count"]),
+            scenario_seed=scenario_seed,
+            created_at=datetime.now(UTC).isoformat(),
+        )
+    )
+    db.commit()
+    return res
+
+
+def list_simulation_history(db: Session, limit: int = 25) -> list[SimulationRunModel]:
+    return list(
+        db.query(SimulationRunModel)
+        .order_by(SimulationRunModel.created_at.desc())
+        .limit(min(limit, 100))
+        .all()
+    )
+
+
+async def run_multi_agent_orchestrator(
+    db: Session,
+    *,
+    actor_id: str,
+    role: str,
+    query: str,
+    selected_agents: list[str] | None = None,
+    requested_tool: str | None = None,
+    timeout_seconds: float = 2.0,
+) -> dict[str, object]:
+    orch = _load_ai_module("ai.agents.orchestrator")
+    hospitals = [
+        {"id": h.id, "name": h.name, "icu_beds_available": h.icu_beds_available}
+        for h in db.query(HospitalModel).all()
+    ]
+    emergencies = [
+        {
+            "id": e.id,
+            "severity": e.severity,
+            "required_item_id": e.required_item_id,
+            "required_units": e.required_units,
+            "status": e.status,
+            "assigned_facility_id": e.assigned_facility_id,
+            "facility_availability_source": e.facility_availability_source,
+        }
+        for e in db.query(EmergencyRequestModel).all()
+    ]
+    batches = [
+        {
+            "batch_id": b.batch_id,
+            "facility_id": b.facility_id,
+            "item_id": b.item_id,
+            "quantity": b.quantity,
+            "expiry_date": b.expiry_date,
+        }
+        for b in db.query(InventoryBatchModel).order_by(InventoryBatchModel.expiry_date.asc()).all()
+    ]
+    forecasts = run_forecasts(db, persist=False)
+    opt = run_optimizations(db, persist=False)
+    audit_count = db.query(AuditEventModel).count()
+
+    snap = orch.build_redacted_snapshot(
+        hospitals=hospitals,
+        emergencies=emergencies,
+        batches=batches,
+        forecasts=forecasts,
+        optimization=opt,
+        audit_count=audit_count,
+    )
+    res = await orch.orchestrate_agents(
+        role=role,
+        query=query,
+        selected_agents=selected_agents,
+        requested_tool=requested_tool,
+        snapshot=snap,
+        timeout_seconds=timeout_seconds,
+    )
+    db.add(
+        AgentExecutionLogModel(
+            trace_id=str(res["trace_id"]),
+            actor_id=actor_id,
+            actor_role=role,
+            query_summary=(query or "Full operational brief")[:240],
+            agents_executed=",".join(res["agents_executed"]),
+            synthesis_mode=str(res["synthesis_mode"]),
+            status="degraded" if any(a["status"] == "degraded" for a in res["agent_reports"]) else "ok",
+            duration_ms=int(res["duration_ms"]),
+            created_at=str(res["generated_at"]),
+        )
+    )
+    db.commit()
+    return res
+
+
+def list_agent_history(db: Session, limit: int = 25) -> list[AgentExecutionLogModel]:
+    return list(
+        db.query(AgentExecutionLogModel)
+        .order_by(AgentExecutionLogModel.created_at.desc())
+        .limit(min(limit, 100))
+        .all()
     )
