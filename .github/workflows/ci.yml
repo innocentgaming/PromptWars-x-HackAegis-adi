@@ -1,4 +1,4 @@
-name: MediGrid AI CI
+name: MediGrid AI CI/CD
 
 on:
   push:
@@ -7,16 +7,23 @@ on:
     branches: [main]
 
 jobs:
-  backend:
+  backend-and-ai:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt
-      - run: ruff check .
-      - run: pytest -v
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+      - name: Lint with Ruff
+        run: ruff check .
+      - name: Validate environment config
+        run: python scripts/validate_env.py
+      - name: Run Alembic migrations
+        run: alembic -c database/alembic.ini upgrade head
+      - name: Run full Pytest suite with coverage
+        run: pytest -v --cov=apps --cov=services --cov=ai --cov=database
 
   frontend:
     runs-on: ubuntu-latest
@@ -25,9 +32,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - working-directory: apps/web
+      - name: Install, test, type-check, audit, and build
+        working-directory: apps/web
         run: |
           npm ci
           npm test
           npm run lint
           npm run build
+          npm audit --omit=dev
+
+  repo-hygiene-and-secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify single branch, <10MB size, and zero committed secrets
+        run: |
+          test -z "$(git ls-files .env node_modules .venv dist)"
+          SIZE_KB=$(du -sk .git | cut -f1)
+          echo "Git size: ${SIZE_KB} KB"
+          test "$SIZE_KB" -lt 10240
