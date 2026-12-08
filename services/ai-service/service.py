@@ -1,50 +1,167 @@
-"""AI Orchestration Service — Bridges forecasting, anomaly, MILP optimization, and digital twin."""
+"""AI Orchestration Service — Forecasting, Evaluation, Anomalies, MILP Optimization, Digital Twin."""
 
 from __future__ import annotations
 
-import importlib.util
+import importlib
+import json
 import sys
+import uuid
 from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from database.models import EmergencyRequestModel, HospitalModel, InventoryBatchModel, MedicineModel
+from database.models import (
+    AnomalyRecordModel,
+    EmergencyRequestModel,
+    HospitalModel,
+    InventoryBatchModel,
+    MedicineModel,
+    OptimizationRecordModel,
+    PredictionLogModel,
+    StockMovementModel,
+)
 
 
-def _load_ai_module(rel_path: str, mod_name: str):
+def _load_ai_module(dotted_name: str):
     root = Path(__file__).resolve().parents[2]
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
-    return importlib.import_module(rel_path)
+    return importlib.import_module(dotted_name)
 
 
-def get_ai_readiness() -> dict[str, str]:
-    """Report readiness of all 5 AI foundation modules."""
+def get_ai_readiness() -> dict[str, object]:
+    """Report model health, versions, and readiness of all AI modules."""
     return {
-        "forecasting": "ready",
-        "anomaly_detection": "ready",
-        "optimization": "ready",
-        "agents": "ready",
-        "digital_twin": "ready",
+        "status": "healthy",
+        "forecast_model_version": "medigrid-ml-v2.0",
+        "optimizer_version": "medigrid-milp-v2.0",
+        "modules": {
+            "forecasting": "ready",
+            "anomaly_detection": "ready",
+            "optimization": "ready",
+            "agents": "ready",
+            "digital_twin": "ready",
+        },
     }
 
 
-def run_forecasts(db: Session) -> list[dict[str, object]]:
-    mod = _load_ai_module("ai.forecasting.engine", "ai_forecast_engine")
+def run_forecasts(db: Session, *, horizon_days: int = 7, persist: bool = False) -> list[dict[str, object]]:
+    mod = _load_ai_module("ai.forecasting.engine")
     hospitals = list(db.query(HospitalModel).all())
     medicines = list(db.query(MedicineModel).all())
     batches = list(db.query(InventoryBatchModel).all())
     emergencies = list(db.query(EmergencyRequestModel).all())
-    return mod.compute_forecasts_from_records(hospitals, medicines, batches, emergencies)
+    results = mod.compute_forecasts_from_records(
+        hospitals, medicines, batches, emergencies, horizon_days=horizon_days
+    )
+    if persist:
+        for r in results:
+            db.add(
+                PredictionLogModel(
+                    id=f"PRD-{uuid.uuid4().hex[:8].upper()}",
+                    facility_id=str(r["facility_id"]),
+                    item_id=str(r["item_id"]),
+                    horizon_days=horizon_days,
+                    predicted_daily_burn=float(r["predicted_daily_burn"]),
+                    days_remaining=float(r["days_remaining"]),
+                    model_used=str(r["model_used"]),
+                    model_version=str(r["model_version"]),
+                    holdout_mae=float(r["holdout_mae"]),
+                    generated_at=str(r["generated_at"]),
+                )
+            )
+        db.commit()
+    return results
 
 
-def run_optimizations(db: Session) -> list[dict[str, object]]:
-    opt_mod = _load_ai_module("ai.optimization.engine", "ai_opt_engine")
+def list_forecast_history(db: Session, limit: int = 50) -> list[PredictionLogModel]:
+    return list(
+        db.query(PredictionLogModel)
+        .order_by(PredictionLogModel.generated_at.desc())
+        .limit(min(limit, 200))
+        .all()
+    )
+
+
+def evaluate_models(db: Session) -> dict[str, object]:
+    forecasts = run_forecasts(db, horizon_days=7, persist=False)
+    comparisons = [f["model_comparison"] for f in forecasts if f.get("model_comparison")]
+    return {
+        "model_version": "medigrid-ml-v2.0",
+        "series_evaluated": len(comparisons),
+        "sample_comparison": comparisons[0] if comparisons else {},
+    }
+
+
+def detect_and_store_anomalies(db: Session, *, persist: bool = True) -> list[dict[str, object]]:
+    det_mod = _load_ai_module("ai.anomaly-detection.detector")
+    batches = list(db.query(InventoryBatchModel).all())
+    movements = list(db.query(StockMovementModel).all())
+    forecasts = run_forecasts(db, persist=False)
+    detected = det_mod.detect_anomalies(batches, movements, forecasts)
+    if persist:
+        for a in detected:
+            db.add(
+                AnomalyRecordModel(
+                    id=str(a["id"]),
+                    facility_id=str(a["facility_id"]),
+                    item_id=str(a["item_id"]),
+                    anomaly_score=float(a["anomaly_score"]),
+                    features_json=json.dumps(a["relevant_features"]),
+                    explanation=str(a["explanation"]),
+                    investigation_status="open",
+                    detected_at=str(a["detected_at"]),
+                )
+            )
+        db.commit()
+    return detected
+
+
+def list_anomalies(db: Session) -> list[AnomalyRecordModel]:
+    return list(db.query(AnomalyRecordModel).order_by(AnomalyRecordModel.detected_at.desc()).all())
+
+
+def investigate_anomaly(
+    db: Session, *, anomaly_id: str, status: str, note: str
+) -> AnomalyRecordModel | None:
+    rec = db.get(AnomalyRecordModel, anomaly_id)
+    if rec is None:
+        return None
+    rec.investigation_status = status
+    rec.investigation_note = note[:240]
+    db.commit()
+    db.refresh(rec)
+    return rec
+
+
+def run_optimizations(db: Session, *, persist: bool = False) -> dict[str, object]:
+    opt_mod = _load_ai_module("ai.optimization.engine")
     hospitals = list(db.query(HospitalModel).all())
     medicines = list(db.query(MedicineModel).all())
     batches = list(db.query(InventoryBatchModel).all())
-    forecasts = run_forecasts(db)
-    return opt_mod.compute_milp_recommendations(hospitals, medicines, batches, forecasts)
+    forecasts = run_forecasts(db, persist=False)
+    result = opt_mod.compute_milp_recommendations(hospitals, medicines, batches, forecasts)
+    if persist:
+        from datetime import UTC, datetime
+
+        now = datetime.now(UTC).isoformat()
+        for r in result.get("recommendations", []):
+            db.add(
+                OptimizationRecordModel(
+                    id=str(r["id"]),
+                    from_facility_id=str(r["from_facility_id"]),
+                    to_facility_id=str(r["to_facility_id"]),
+                    item_id=str(r["item_id"]),
+                    batch_id=str(r["batch_id"]),
+                    quantity=int(r["quantity"]),
+                    objective_value=float(result["objective_value"]),
+                    solver_status=str(result["solver_status"]),
+                    explanation_json=json.dumps(r["explainability"]),
+                    created_at=now,
+                )
+            )
+        db.commit()
+    return result
 
 
 def run_simulation(
@@ -55,7 +172,7 @@ def run_simulation(
     supply_delay_days: int,
     bed_reduction_pct: int,
 ) -> dict[str, object]:
-    sim_mod = _load_ai_module("ai.digital-twin.simulator", "ai_sim_engine")
+    sim_mod = _load_ai_module("ai.digital-twin.simulator")
     hospitals = list(db.query(HospitalModel).all())
     medicines = list(db.query(MedicineModel).all())
     batches = list(db.query(InventoryBatchModel).all())

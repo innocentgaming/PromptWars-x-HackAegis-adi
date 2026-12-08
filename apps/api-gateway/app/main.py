@@ -1212,13 +1212,120 @@ def get_ai_status(actor: Annotated[ActorContext, Depends(get_current_actor)]) ->
     return ai_svc.get_ai_readiness()
 
 
+@app.get("/api/v1/ai/health")
+def get_ai_health(actor: Annotated[ActorContext, Depends(get_current_actor)]) -> dict[str, object]:
+    _ = actor
+    return ai_svc.get_ai_readiness()
+
+
 @app.get("/api/v1/ai/forecasts")
 def get_ai_forecasts(
     actor: Annotated[ActorContext, Depends(get_current_actor)],
     db: Annotated[Session, Depends(get_db)],
+    horizon_days: int = Query(default=7, ge=1, le=30),
 ) -> list[dict[str, object]]:
     _ = actor
-    return ai_svc.run_forecasts(db)
+    return ai_svc.run_forecasts(db, horizon_days=horizon_days, persist=False)
+
+
+@app.post("/api/v1/ai/forecasts/generate")
+def generate_ai_forecasts(
+    actor: Annotated[ActorContext, Depends(require_roles(UserRole.SYSTEM_ADMIN, UserRole.HOSPITAL_ADMIN, UserRole.INVENTORY_MANAGER, UserRole.ANALYST))],
+    db: Annotated[Session, Depends(get_db)],
+    horizon_days: int = Query(default=7, ge=1, le=30),
+) -> list[dict[str, object]]:
+    _ = actor
+    return ai_svc.run_forecasts(db, horizon_days=horizon_days, persist=True)
+
+
+@app.get("/api/v1/ai/forecasts/history")
+def get_ai_forecast_history(
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[dict[str, object]]:
+    _ = actor
+    return [
+        {
+            "id": p.id,
+            "facility_id": p.facility_id,
+            "item_id": p.item_id,
+            "horizon_days": p.horizon_days,
+            "predicted_daily_burn": p.predicted_daily_burn,
+            "days_remaining": p.days_remaining,
+            "model_used": p.model_used,
+            "model_version": p.model_version,
+            "holdout_mae": p.holdout_mae,
+            "generated_at": p.generated_at,
+        }
+        for p in ai_svc.list_forecast_history(db)
+    ]
+
+
+@app.get("/api/v1/ai/models/evaluate")
+def get_ai_model_evaluation(
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, object]:
+    _ = actor
+    return ai_svc.evaluate_models(db)
+
+
+@app.post("/api/v1/ai/anomalies/detect")
+def run_anomaly_detection(
+    actor: Annotated[ActorContext, Depends(require_roles(UserRole.SYSTEM_ADMIN, UserRole.HOSPITAL_ADMIN, UserRole.INVENTORY_MANAGER, UserRole.ANALYST))],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[dict[str, object]]:
+    _ = actor
+    return ai_svc.detect_and_store_anomalies(db, persist=True)
+
+
+@app.get("/api/v1/ai/anomalies")
+def get_anomalies(
+    actor: Annotated[ActorContext, Depends(get_current_actor)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[dict[str, object]]:
+    _ = actor
+    return [
+        {
+            "id": a.id,
+            "facility_id": a.facility_id,
+            "item_id": a.item_id,
+            "anomaly_score": a.anomaly_score,
+            "explanation": a.explanation,
+            "investigation_status": a.investigation_status,
+            "investigation_note": a.investigation_note,
+            "detected_at": a.detected_at,
+        }
+        for a in ai_svc.list_anomalies(db)
+    ]
+
+
+class AnomalyInvestigateRequest(BaseModel):
+    investigation_status: Literal["open", "investigating", "false_positive", "resolved"]
+    note: str = Field(default="", max_length=240)
+
+
+@app.patch("/api/v1/ai/anomalies/{anomaly_id}/investigate")
+def investigate_anomaly(
+    anomaly_id: str,
+    req: AnomalyInvestigateRequest,
+    actor: Annotated[ActorContext, Depends(require_roles(UserRole.SYSTEM_ADMIN, UserRole.HOSPITAL_ADMIN, UserRole.INVENTORY_MANAGER, UserRole.ANALYST))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, object]:
+    _ = actor
+    rec = ai_svc.investigate_anomaly(db, anomaly_id=anomaly_id, status=req.investigation_status, note=req.note)
+    if rec is None:
+        raise HTTPException(status_code=404, detail="Anomaly record not found.")
+    return {"id": rec.id, "investigation_status": rec.investigation_status, "investigation_note": rec.investigation_note}
+
+
+@app.post("/api/v1/ai/optimizations/run")
+def run_ai_optimizations(
+    actor: Annotated[ActorContext, Depends(require_roles(UserRole.SYSTEM_ADMIN, UserRole.HOSPITAL_ADMIN, UserRole.INVENTORY_MANAGER, UserRole.ANALYST))],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, object]:
+    _ = actor
+    return ai_svc.run_optimizations(db, persist=True)
 
 
 @app.get("/api/v1/ai/optimizations")
@@ -1227,7 +1334,8 @@ def get_ai_optimizations(
     db: Annotated[Session, Depends(get_db)],
 ) -> list[dict[str, object]]:
     _ = actor
-    return ai_svc.run_optimizations(db)
+    res = ai_svc.run_optimizations(db, persist=False)
+    return list(res.get("recommendations", []))  # type: ignore[arg-type]
 
 
 @app.post("/api/v1/ai/simulate")

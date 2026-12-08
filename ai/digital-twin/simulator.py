@@ -43,7 +43,8 @@ def run_non_mutating_simulation(
             )
 
     sim_fc = compute_forecasts_from_records(sim_hospitals, medicines, sim_batches, emergencies)
-    sim_opts = compute_milp_recommendations(sim_hospitals, medicines, sim_batches, sim_fc)
+    sim_opt_res = compute_milp_recommendations(sim_hospitals, medicines, sim_batches, sim_fc)
+    sim_opts = list(sim_opt_res.get("recommendations", []))  # type: ignore[arg-type]
     sim_crit = len([f for f in sim_fc if f["risk_level"] == "critical"])
 
     return {

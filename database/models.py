@@ -237,3 +237,47 @@ class AuditEventModel(Base):
     request_id: Mapped[str] = mapped_column(String(32), nullable=False)
     result: Mapped[str] = mapped_column(String(24), nullable=False)
     approval_info: Mapped[str] = mapped_column(Text, default="")
+
+
+class PredictionLogModel(Base):
+    __tablename__ = "prediction_logs"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    facility_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    item_id: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    horizon_days: Mapped[int] = mapped_column(Integer, default=7, nullable=False)
+    predicted_daily_burn: Mapped[float] = mapped_column(Float, nullable=False)
+    days_remaining: Mapped[float] = mapped_column(Float, nullable=False)
+    model_used: Mapped[str] = mapped_column(String(64), nullable=False)
+    model_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    holdout_mae: Mapped[float] = mapped_column(Float, nullable=False)
+    generated_at: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+
+
+class AnomalyRecordModel(Base):
+    __tablename__ = "anomaly_records"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    facility_id: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    item_id: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    anomaly_score: Mapped[float] = mapped_column(Float, nullable=False)
+    features_json: Mapped[str] = mapped_column(Text, nullable=False)
+    explanation: Mapped[str] = mapped_column(Text, nullable=False)
+    investigation_status: Mapped[str] = mapped_column(String(24), default="open", index=True)
+    investigation_note: Mapped[str] = mapped_column(String(240), default="")
+    detected_at: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+
+
+class OptimizationRecordModel(Base):
+    __tablename__ = "optimization_records"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    from_facility_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    to_facility_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    item_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    batch_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    objective_value: Mapped[float] = mapped_column(Float, nullable=False)
+    solver_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    explanation_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
